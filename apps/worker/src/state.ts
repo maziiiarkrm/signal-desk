@@ -1,0 +1,14 @@
+import type WebSocket from 'ws';
+
+export const workerState = {
+  stopped: false,
+  currentSocket: undefined as WebSocket | undefined,
+  streamStatus:
+    process.env.FOMO_STREAM_ENABLED === 'true' ? 'starting' : 'disabled',
+  pumpfunStreamStatus:
+    process.env.PUMPFUN_STREAM_ENABLED === 'true' ? 'starting' : 'disabled',
+  pumpportalStreamStatus:
+    process.env.PUMPPORTAL_STREAM_ENABLED === 'true' ? 'starting' : 'disabled',
+  syncStatus:
+    process.env.WORKER_SYNC_ENABLED === 'true' ? 'starting' : 'disabled',
+};

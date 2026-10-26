@@ -1,0 +1,318 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id               String           @id @default(uuid()) @db.Uuid
+  email            String           @unique @db.VarChar(320)
+  passwordHash     String           @db.VarChar(255)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  sessions         UserSession[]
+  watchlistEntries WatchlistEntry[]
+  alertPreferences AlertPreference?
+  alerts           Alert[]
+}
+
+model UserSession {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  tokenHash  String   @unique @db.Char(64)
+  csrfToken  String   @db.Char(64)
+  expiresAt  DateTime
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+}
+
+model TraderProfile {
+  id                String             @id @default(uuid()) @db.Uuid
+  platform          String             @db.VarChar(32)
+  handle            String             @db.VarChar(128)
+  externalProfileId String?            @db.VarChar(191)
+  displayName       String?            @db.VarChar(191)
+  bio               String?
+  avatarUrl         String?
+  verified          Boolean?
+  isDemo            Boolean            @default(false)
+  sourceUpdatedAt   DateTime?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  wallets           Wallet[]
+  evidence          IdentityEvidence[] @relation("IdentityEvidenceTraderProfile")
+  xIdentityEvidence IdentityEvidence[] @relation("IdentityEvidenceXProfile")
+  trades            Trade[]
+  positions         PositionSnapshot[]
+
+  @@unique([platform, handle])
+  @@unique([platform, externalProfileId])
+  @@index([platform, createdAt])
+  @@index([handle])
+}
+
+model Wallet {
+  id                String             @id @default(uuid()) @db.Uuid
+  address           String             @db.VarChar(128)
+  normalizedAddress String             @db.VarChar(128)
+  chain             String             @default("solana") @db.VarChar(32)
+  platform          String             @db.VarChar(32)
+  traderId          String?
+  profileId         String?            @db.Uuid
+  createdAt         DateTime           @default(now())
+  trader            Trader?            @relation(fields: [traderId], references: [id], onDelete: SetNull)
+  profile           TraderProfile?     @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  trades            Trade[]
+  positions         PositionSnapshot[]
+
+  @@unique([chain, normalizedAddress])
+  @@index([profileId, createdAt])
+  @@index([chain, platform])
+}
+
+model IdentityEvidence {
+  id                String         @id @default(uuid()) @db.Uuid
+  profileId         String         @db.Uuid
+  xProfileId        String?        @db.Uuid
+  xHandle           String         @db.VarChar(64)
+  normalizedXHandle String         @db.VarChar(64)
+  source            String         @db.VarChar(64)
+  evidenceType      String         @db.VarChar(64)
+  sourceRecordId    String?        @db.VarChar(191)
+  confidence        Decimal?       @db.Decimal(5, 4)
+  evidenceUrl       String?
+  observedAt        DateTime       @default(now())
+  createdAt         DateTime       @default(now())
+  profile           TraderProfile  @relation("IdentityEvidenceTraderProfile", fields: [profileId], references: [id], onDelete: Cascade)
+  xProfile          TraderProfile? @relation("IdentityEvidenceXProfile", fields: [xProfileId], references: [id], onDelete: SetNull)
+
+  @@unique([source, sourceRecordId])
+  @@index([normalizedXHandle])
+  @@index([profileId, observedAt])
+  @@index([xProfileId])
+}
+
+model Trade {
+  id              String         @id @default(uuid()) @db.Uuid
+  externalId      String?        @unique @db.VarChar(255)
+  provider        String         @default("unknown") @db.VarChar(64)
+  providerTradeId String?        @db.VarChar(191)
+  chain           String         @default("solana") @db.VarChar(32)
+  transactionId   String?        @db.VarChar(191)
+  eventIndex      Int?
+  walletId        String?        @db.Uuid
+  traderProfileId String?        @db.Uuid
+  walletAddress   String         @db.VarChar(128)
+  platform        String         @db.VarChar(32)
+  tokenAddress    String         @db.VarChar(128)
+  side            String         @db.VarChar(24)
+  amount          Decimal        @db.Decimal(38, 18)
+  price           Decimal?       @db.Decimal(38, 18)
+  quoteAmount     Decimal?       @db.Decimal(38, 18)
+  quoteAsset      String?        @db.VarChar(128)
+  tradedAt        DateTime
+  sourceTimestamp DateTime?
+  ingestedAt      DateTime       @default(now())
+  dataMode        String         @default("historical") @db.VarChar(16)
+  rawPayload      Json?
+  createdAt       DateTime       @default(now())
+  wallet          Wallet?        @relation(fields: [walletId], references: [id], onDelete: SetNull)
+  traderProfile   TraderProfile? @relation(fields: [traderProfileId], references: [id], onDelete: SetNull)
+
+  @@unique([provider, providerTradeId])
+  @@unique([chain, transactionId, eventIndex])
+  @@index([walletId, tradedAt])
+  @@index([walletAddress, tradedAt])
+  @@index([traderProfileId, tradedAt])
+  @@index([chain, tokenAddress, tradedAt])
+  @@index([platform, tradedAt])
+}
+
+model PositionSnapshot {
+  id              String         @id @default(uuid()) @db.Uuid
+  walletId        String?        @db.Uuid
+  traderProfileId String?        @db.Uuid
+  walletAddress   String         @db.VarChar(128)
+  platform        String         @db.VarChar(32)
+  tokenAddress    String         @db.VarChar(128)
+  tokenSymbol     String?        @db.VarChar(64)
+  quantity        Decimal        @db.Decimal(38, 18)
+  costBasis       Decimal?       @db.Decimal(38, 18)
+  markValue       Decimal?       @db.Decimal(38, 18)
+  realizedPnl     Decimal?       @db.Decimal(38, 18)
+  unrealizedPnl   Decimal?       @db.Decimal(38, 18)
+  observedAt      DateTime
+  sourceTimestamp DateTime?
+  ingestedAt      DateTime       @default(now())
+  dataMode        String         @default("polled") @db.VarChar(16)
+  wallet          Wallet?        @relation(fields: [walletId], references: [id], onDelete: SetNull)
+  traderProfile   TraderProfile? @relation(fields: [traderProfileId], references: [id], onDelete: SetNull)
+
+  @@unique([walletId, tokenAddress, observedAt])
+  @@index([walletId, observedAt])
+  @@index([walletAddress, observedAt])
+  @@index([traderProfileId, observedAt])
+  @@index([platform, tokenAddress, observedAt])
+}
+
+model WatchlistEntry {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String?  @db.Uuid
+  subject   String   @db.VarChar(191)
+  kind      String   @db.VarChar(32)
+  label     String?  @db.VarChar(64)
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, subject, kind])
+  @@index([userId, createdAt])
+  @@index([kind, subject])
+}
+
+model AlertPreference {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @unique @db.Uuid
+  enabled         Boolean  @default(true)
+  platforms       String[] @default([])
+  minimumUsdValue Decimal? @db.Decimal(38, 18)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Alert {
+  id              String    @id @default(uuid()) @db.Uuid
+  userId          String    @db.Uuid
+  externalId      String    @db.VarChar(255)
+  platform        String    @db.VarChar(32)
+  walletAddress   String?   @db.VarChar(128)
+  tokenAddress    String    @db.VarChar(128)
+  side            String    @db.VarChar(24)
+  occurredAt      DateTime
+  sourceTimestamp DateTime?
+  ingestedAt      DateTime  @default(now())
+  dataMode        String    @default("realtime") @db.VarChar(16)
+  readAt          DateTime?
+  payload         Json?
+  createdAt       DateTime  @default(now())
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, externalId])
+  @@index([userId, readAt, occurredAt])
+  @@index([platform, occurredAt])
+}
+
+model ProviderSyncRun {
+  id             String    @id @default(uuid()) @db.Uuid
+  provider       String    @db.VarChar(64)
+  status         String    @db.VarChar(24)
+  startedAt      DateTime  @default(now())
+  finishedAt     DateTime?
+  cursor         String?
+  recordsRead    Int       @default(0)
+  recordsWritten Int       @default(0)
+  errorCode      String?   @db.VarChar(64)
+  createdAt      DateTime  @default(now())
+
+  @@index([provider, startedAt])
+  @@index([status, startedAt])
+}
+
+model IngestionEvent {
+  id              String    @id @default(uuid()) @db.Uuid
+  provider        String    @db.VarChar(64)
+  externalId      String    @db.VarChar(255)
+  eventType       String    @db.VarChar(64)
+  receivedAt      DateTime  @default(now())
+  sourceTimestamp DateTime?
+  dataMode        String    @default("realtime") @db.VarChar(16)
+  processedAt     DateTime?
+  payload         Json?
+  errorCode       String?   @db.VarChar(64)
+
+  @@unique([provider, externalId])
+  @@index([provider, receivedAt])
+  @@index([processedAt, receivedAt])
+}
+
+model PriceSnapshot {
+  id           String   @id @default(uuid()) @db.Uuid
+  chain        String   @db.VarChar(32)
+  tokenAddress String   @db.VarChar(128)
+  price        Decimal  @db.Decimal(38, 18)
+  quoteAsset   String   @db.VarChar(128)
+  source       String   @db.VarChar(64)
+  capturedAt   DateTime
+  createdAt    DateTime @default(now())
+
+  @@unique([chain, tokenAddress, source, capturedAt])
+  @@index([chain, tokenAddress, capturedAt])
+}
+
+// Kept as a compatibility table while existing imports are transitioned.
+model Trader {
+  id          String   @id @default(cuid())
+  handle      String   @unique
+  displayName String?
+  bio         String?
+  avatarUrl   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  wallets     Wallet[]
+}
+
+model PnlSnapshot {
+  id            String   @id @default(cuid())
+  walletAddress String
+  tokenAddress  String?
+  platform      String
+  period        String
+  realizedPnl   Decimal? @db.Decimal(30, 12)
+  unrealizedPnl Decimal? @db.Decimal(30, 12)
+  reportedPnl   Decimal? @db.Decimal(30, 12)
+  pnlBasis      String?
+  observedAt    DateTime
+
+  @@index([period, observedAt])
+  @@index([walletAddress, observedAt])
+}
+
+model TradeAlert {
+  id            String   @id @default(cuid())
+  externalId    String   @unique
+  walletAddress String?
+  platform      String
+  tokenAddress  String
+  side          String
+  payload       Json
+  occurredAt    DateTime
+  createdAt     DateTime @default(now())
+
+  @@index([occurredAt])
+}
+
+model SyncCheckpoint {
+  provider  String    @id
+  cursor    String?
+  lastRunAt DateTime?
+  updatedAt DateTime  @updatedAt
+}
+
+model ProviderSyncState {
+  id                   String    @id @default(uuid()) @db.Uuid
+  provider             String    @db.VarChar(64)
+  resourceKey          String    @db.VarChar(191)
+  cursor               String?
+  lastSuccessfulSyncAt DateTime?
+  updatedAt            DateTime  @updatedAt
+
+  @@unique([provider, resourceKey])
+  @@index([provider, lastSuccessfulSyncAt])
+}

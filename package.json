@@ -1,0 +1,31 @@
+{
+  "name": "crypto-trader-intelligence",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @cti/web --filter @cti/api --filter @cti/worker dev",
+    "build": "pnpm --recursive --if-present build",
+    "lint": "pnpm --recursive --if-present lint",
+    "typecheck": "pnpm --recursive --if-present typecheck",
+    "test": "pnpm --filter @cti/shared test && pnpm --filter @cti/api test && pnpm --filter @cti/worker test && pnpm --filter @cti/web test",
+    "db:migrate": "pnpm --filter @cti/api db:migrate",
+    "db:deploy": "pnpm --filter @cti/api db:deploy",
+    "db:seed": "pnpm --filter @cti/api db:seed",
+    "test:db": "pnpm --filter @cti/api test:db",
+    "test:providers:integration": "pnpm --filter @cti/api test:providers:integration",
+    "format": "node node_modules/prettier/bin/prettier.cjs --write ."
+  },
+  "devDependencies": {
+    "@eslint/js": "9.17.0",
+    "eslint": "9.17.0",
+    "eslint-config-prettier": "9.1.0",
+    "prettier": "3.4.2",
+    "typescript": "5.7.2",
+    "typescript-eslint": "8.18.0",
+    "vitest": "2.1.8"
+  }
+}

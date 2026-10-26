@@ -1,0 +1,17 @@
+import Fastify from 'fastify';
+
+export function createWorkerApp(
+  getStatus: () => { stream: string; sync: string; pumpfun?: string } = () => ({
+    stream: 'idle',
+    sync: 'idle',
+  }),
+) {
+  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } });
+  app.get('/health', async () => ({
+    status: 'ok',
+    service: 'worker',
+    ...getStatus(),
+    timestamp: new Date().toISOString(),
+  }));
+  return app;
+}

@@ -1,0 +1,1134 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
+import {
+  Activity,
+  Bell,
+  ExternalLink,
+  List,
+  Search,
+  ShieldCheck,
+  Wallet,
+  Zap,
+} from 'lucide-react';
+import { ProviderStatus } from './provider-status';
+
+type Section =
+  | 'discover'
+  | 'trader'
+  | 'wallet'
+  | 'trades'
+  | 'positions'
+  | 'feed'
+  | 'watchlist'
+  | 'leaderboard'
+  | 'settings';
+const sections: Record<
+  Section,
+  { title: string; subtitle: string; description: string; placeholder: string }
+> = {
+  discover: {
+    title: 'Discover traders',
+    subtitle: 'Find public trader profiles',
+    description:
+      'Search publicly available trader profiles and link them with verified wallet activity.',
+    placeholder: 'Search by X handle or wallet address',
+  },
+  trader: {
+    title: 'Trader profile',
+    subtitle: 'Profile research',
+    description:
+      'Review public identity details, linked wallets, recent trades, and portfolio performance.',
+    placeholder: 'Enter a public X handle',
+  },
+  wallet: {
+    title: 'Wallet explorer',
+    subtitle: 'On-chain research',
+    description:
+      'Inspect public wallet activity, positions, and linked trader identities.',
+    placeholder: 'Paste a public wallet address',
+  },
+  trades: {
+    title: 'Trade history',
+    subtitle: 'Verified activity',
+    description:
+      'Review timestamped trades reported by connected public data providers.',
+    placeholder: 'Filter by token, wallet, or trader',
+  },
+  positions: {
+    title: 'Positions & PnL',
+    subtitle: 'Portfolio analytics',
+    description:
+      'Compare open positions and realized performance from provider-sourced records.',
+    placeholder: 'Filter positions by token or wallet',
+  },
+  feed: {
+    title: 'Live feed',
+    subtitle: 'Live public activity',
+    description:
+      'Follow new trades as configured provider streams report them.',
+    placeholder: 'Filter live activity',
+  },
+  watchlist: {
+    title: 'Watchlist',
+    subtitle: 'Your saved research',
+    description:
+      'Keep public trader profiles and wallet addresses together for ongoing research.',
+    placeholder: 'Search your watchlist',
+  },
+  leaderboard: {
+    title: 'Leaderboard',
+    subtitle: 'Trader performance',
+    description:
+      'Rank traders using verified provider data over a selected time period.',
+    placeholder: 'Search leaderboard',
+  },
+  settings: {
+    title: 'Settings',
+    subtitle: 'Workspace configuration',
+    description:
+      'Configure server-side data providers and review this workspace’s privacy boundaries.',
+    placeholder: '',
+  },
+};
+
+export function ResearchWorkspace({
+  section,
+  identifier,
+  queryKind,
+  walletChain,
+}: {
+  section: Section;
+  identifier?: string;
+  queryKind?: 'trader' | 'wallet';
+  walletChain?: 'svm' | 'evm';
+}) {
+  const router = useRouter();
+  const [search, setSearch] = useState(identifier ?? '');
+  const [searchError, setSearchError] = useState('');
+  const [selectedProvider, setSelectedProvider] = useState<'fomo' | 'pumpfun'>('fomo');
+  const [selectedWalletChain, setSelectedWalletChain] = useState<'svm' | 'evm'>(
+    walletChain ?? (identifier?.startsWith('0x') ? 'evm' : 'svm'),
+  );
+  const [resource, setResource] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'error';
+    payload?: unknown;
+    error?: string;
+  }>({ status: 'idle' });
+  const [searchResults, setSearchResults] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'error';
+    payload?: unknown;
+    error?: string;
+  }>({ status: 'idle' });
+  const details = sections[section];
+  const isSearchView = [
+    'discover',
+    'trader',
+    'wallet',
+    'trades',
+    'positions',
+  ].includes(section);
+  const endpoint =
+    section === 'trader' && identifier
+      ? `/backend/api/v1/traders/${encodeURIComponent(identifier)}`
+      : section === 'wallet' && identifier
+        ? `/backend/api/v1/wallets/${encodeURIComponent(identifier)}`
+        : section === 'feed'
+          ? '/backend/api/v1/alerts'
+          : section === 'leaderboard'
+            ? '/backend/api/v1/leaderboard'
+            : section === 'watchlist'
+              ? '/backend/api/v1/watchlist'
+              : section === 'trades' && identifier && queryKind === 'trader'
+                ? `/backend/api/v1/traders/${encodeURIComponent(identifier)}/trades`
+                : section === 'trades' && identifier && queryKind === 'wallet'
+                  ? `/backend/api/v1/pumpfun/wallets/${encodeURIComponent(identifier)}/trades`
+                  : section === 'positions' &&
+                      identifier &&
+                      queryKind === 'trader'
+                    ? `/backend/api/v1/traders/${encodeURIComponent(identifier)}/positions`
+                    : section === 'positions' &&
+                        identifier &&
+                        queryKind === 'wallet'
+                      ? `/backend/api/v1/wallets/${encodeURIComponent(identifier)}/positions`
+                      : null;
+  useEffect(() => {
+    if (!endpoint) {
+      setResource({ status: 'idle' });
+      return;
+    }
+    const controller = new AbortController();
+    setResource({ status: 'loading' });
+    fetch(endpoint, { signal: controller.signal })
+      .then(async (response) => {
+        const payload: unknown = await response.json();
+        if (!response.ok) {
+          const message =
+            isRecord(payload) &&
+            isRecord(payload.error) &&
+            typeof payload.error.message === 'string'
+              ? payload.error.message
+              : `Request failed (${response.status})`;
+          throw new Error(message);
+        }
+        return payload;
+      })
+      .then((payload) => setResource({ status: 'ready', payload }))
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted)
+          setResource({
+            status: 'error',
+            error: error instanceof Error ? error.message : 'Request failed',
+          });
+      });
+    return () => controller.abort();
+  }, [endpoint]);
+  function submitSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = search.trim().replace(/^@/, '');
+    if (!value) {
+      setSearchError('Enter a public X handle or wallet address.');
+      return;
+    }
+    if (
+      section === 'discover' &&
+      !/^[1-9A-HJ-NP-Za-km-z]{32,64}$/.test(value)
+    ) {
+      setSearchResults({ status: 'loading' });
+      fetch('/backend/api/v1/traders/search', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: value, platform: selectedProvider }),
+      })
+        .then(async (response) => {
+          const payload: unknown = await response.json();
+          if (!response.ok)
+            throw new Error(
+              isRecord(payload) &&
+              isRecord(payload.error) &&
+              typeof payload.error.message === 'string'
+                ? payload.error.message
+                : `Search failed (${response.status})`,
+            );
+          return payload;
+        })
+        .then((payload) => setSearchResults({ status: 'ready', payload }))
+        .catch((error: unknown) =>
+          setSearchResults({
+            status: 'error',
+            error: error instanceof Error ? error.message : 'Search failed',
+          }),
+        );
+      return;
+    }
+    const isBase58 = /^[1-9A-HJ-NP-Za-km-z]{32,64}$/.test(value);
+    const isEvmAddr = /^0x[0-9a-fA-F]{40}$/.test(value);
+    if (section === 'wallet') {
+      if (selectedWalletChain === 'evm') {
+        if (!isEvmAddr) { setSearchError('Enter a valid EVM address (0x…).'); return; }
+      } else {
+        if (!isBase58) { setSearchError('Enter a valid Solana (base58) wallet address.'); return; }
+      }
+      router.push(`/wallets/${encodeURIComponent(value)}?chain=${selectedWalletChain}`);
+      return;
+    }
+    if (
+      (section === 'discover' && isBase58) ||
+      (['trades', 'positions'].includes(section) && isBase58)
+    ) {
+      if (section === 'trades')
+        router.push(`/trades?wallet=${encodeURIComponent(value)}`);
+      else if (section === 'positions')
+        router.push(`/positions?wallet=${encodeURIComponent(value)}`);
+      else router.push(`/wallets/${encodeURIComponent(value)}`);
+      return;
+    }
+    if (!/^[A-Za-z0-9_]{1,15}$/.test(value)) {
+      setSearchError(
+        'Enter a public X handle with up to 15 letters, numbers, or underscores.',
+      );
+      return;
+    }
+    if (section === 'trades')
+      router.push(`/trades?trader=${encodeURIComponent(value)}`);
+    else if (section === 'positions')
+      router.push(`/positions?trader=${encodeURIComponent(value)}`);
+    else router.push(`/traders/${encodeURIComponent(value)}`);
+  }
+  return (
+    <section className="main-area">
+      <header className="topbar">
+        <div className="breadcrumbs">
+          <Link href="/">Workspace</Link>
+          <span>/</span>
+          <b>{details.title}</b>
+        </div>
+        <div className="top-actions">
+          <Link className="icon-button" href="/feed" aria-label="Live feed">
+            <Bell size={17} />
+          </Link>
+          <div className="top-avatar">R</div>
+        </div>
+      </header>
+        <div className="content workspace-content" key={section}>
+          <div className="page-heading">
+            <div>
+              <div className="eyebrow">
+                <span className={section === 'discover' ? 'green-dot pulse-dot' : 'green-dot'} />
+                {section === 'discover' ? 'FIND PUBLIC TRADERS' : details.subtitle.toUpperCase()}
+              </div>
+              <h1>{details.title}</h1>
+              <p>{details.description}</p>
+            </div>
+          </div>
+          {section === 'settings' ? (
+            <SettingsPanel />
+          ) : (
+            <>
+              {isSearchView && (
+                section === 'discover' ? (
+                  <div className="discover-search-card panel">
+                    <div className="provider-tabs">
+                      <button
+                        type="button"
+                        className={`provider-tab${selectedProvider === 'fomo' ? ' active' : ''}`}
+                        onClick={() => {
+                          setSelectedProvider('fomo');
+                          setSearchResults({ status: 'idle' });
+                          setSearchError('');
+                        }}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src="/fomo-logo.png" alt="FOMO" className="provider-tab-logo" />
+                        FOMO
+                      </button>
+                      <button
+                        type="button"
+                        className={`provider-tab${selectedProvider === 'pumpfun' ? ' active' : ''}`}
+                        onClick={() => {
+                          setSelectedProvider('pumpfun');
+                          setSearchResults({ status: 'idle' });
+                          setSearchError('');
+                        }}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src="/pumpfun-logo.png" alt="Pump.fun" className="provider-tab-logo" />
+                        Pump.fun
+                      </button>
+                    </div>
+                    <form className="discover-search-form" onSubmit={submitSearch}>
+                      <Search size={16} />
+                      <input
+                        aria-label={selectedProvider === 'fomo' ? 'Search FOMO username' : 'Search Pump.fun username'}
+                        placeholder={selectedProvider === 'fomo' ? 'Search FOMO username…' : 'Search Pump.fun username…'}
+                        value={search}
+                        onChange={(event) => {
+                          setSearch(event.target.value);
+                          setSearchError('');
+                        }}
+                      />
+                      <button type="submit">Search</button>
+                    </form>
+                    {searchError && (
+                      <p className="input-error discover-search-error" role="alert">
+                        {searchError}
+                      </p>
+                    )}
+                  </div>
+                ) : section === 'wallet' ? (
+                  <div className="discover-search-card panel">
+                    <div className="provider-tabs">
+                      <button
+                        type="button"
+                        className={`provider-tab${selectedWalletChain === 'svm' ? ' active' : ''}`}
+                        onClick={() => { setSelectedWalletChain('svm'); setSearch(''); setSearchError(''); }}
+                      >
+                        <SolLogo size={18} />
+                        SVM · Solana
+                      </button>
+                      <button
+                        type="button"
+                        className={`provider-tab${selectedWalletChain === 'evm' ? ' active' : ''}`}
+                        onClick={() => { setSelectedWalletChain('evm'); setSearch(''); setSearchError(''); }}
+                      >
+                        <EthLogo size={18} />
+                        EVM · Ethereum
+                      </button>
+                    </div>
+                    <form className="discover-search-form" onSubmit={submitSearch}>
+                      <Search size={16} />
+                      <input
+                        aria-label={selectedWalletChain === 'svm' ? 'Paste Solana wallet address' : 'Paste EVM wallet address'}
+                        placeholder={selectedWalletChain === 'svm' ? 'Paste Solana wallet address…' : 'Paste EVM address (0x…)'}
+                        value={search}
+                        onChange={(event) => { setSearch(event.target.value); setSearchError(''); }}
+                      />
+                      <button type="submit">Look up</button>
+                    </form>
+                    {searchError && (
+                      <p className="input-error discover-search-error" role="alert">
+                        {searchError}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <form className="research-search" onSubmit={submitSearch}>
+                      <Search size={16} />
+                      <input
+                        aria-label={details.placeholder}
+                        placeholder={details.placeholder}
+                        value={search}
+                        onChange={(event) => {
+                          setSearch(event.target.value);
+                          setSearchError('');
+                        }}
+                      />
+                      <button type="submit">Search</button>
+                    </form>
+                    {searchError && (
+                      <p className="input-error" role="alert">
+                        {searchError}
+                      </p>
+                    )}
+                  </>
+                )
+              )}
+              {section === 'trader' && identifier && (
+                <SaveResearchButton
+                  subject={profileHandle(resource, identifier)}
+                  kind="fomo"
+                />
+              )}
+              {section === 'wallet' && identifier && (
+                <SaveResearchButton subject={identifier} kind="wallet" initialChain={selectedWalletChain} />
+              )}
+              {section === 'watchlist' ? (
+                <WatchlistView state={resource} />
+              ) : section === 'discover' && searchResults.status !== 'idle' ? (
+                <ProviderDataState
+                  state={searchResults}
+                  title="Trader search results"
+                />
+              ) : endpoint ? (
+                <ProviderDataState state={resource} title={details.title} />
+              ) : (
+                <section className="panel research-empty">
+                  <div className="empty-mark">
+                    {section === 'wallet' ? (
+                      <Wallet size={20} />
+                    ) : section === 'feed' ? (
+                      <Zap size={20} />
+                    ) : (
+                      <Activity size={20} />
+                    )}
+                  </div>
+                  <h2>
+                    {section === 'feed'
+                      ? 'No live provider stream connected'
+                      : 'No provider data available'}
+                  </h2>
+                  <p>
+                    {section === 'feed'
+                      ? 'Live alerts will appear after a public provider stream is configured.'
+                      : 'Connect a public data provider in Settings. This view will show verified records only.'}
+                  </p>
+                  <Link href="/settings">
+                    Review provider setup <ExternalLink size={13} />
+                  </Link>
+                </section>
+              )}
+              <section className="panel provenance">
+                <b>Data integrity</b>
+                <span>
+                  Empty state · no sample activity or estimated performance is
+                  shown.
+                </span>
+              </section>
+            </>
+          )}
+          <footer>
+            <span>Read-only research · Public data sources</span>
+            <ProviderStatus compact />
+          </footer>
+        </div>
+      </section>
+  );
+}
+
+function SettingsPanel() {
+  return (
+    <div className="settings-grid">
+      <AccountPanel />
+      <section className="panel settings-card">
+        <div className="settings-title">
+          <div className="metric-icon teal">
+            <ShieldCheck size={16} />
+          </div>
+          <div>
+            <h2>Public data providers</h2>
+            <p>Provider connections run on the server only.</p>
+          </div>
+        </div>
+        <ProviderStatus />
+        <p className="settings-note">
+          FOMO API and Bitquery use metered provider plans. Add keys only to the
+          server-side <code>.env</code>. The worker stream and recurring sync
+          stay disabled unless explicitly enabled there.
+        </p>
+      </section>
+      <section className="panel settings-card">
+        <div className="settings-title">
+          <div className="metric-icon blue">
+            <ShieldCheck size={16} />
+          </div>
+          <div>
+            <h2>Read-only safeguards</h2>
+            <p>Designed for analysis, not transaction execution.</p>
+          </div>
+        </div>
+        <ul className="safeguards">
+          <li>No transaction signing or trading endpoints</li>
+          <li>No private-key or seed phrase collection</li>
+          <li>Public wallet addresses are treated as research identifiers</li>
+        </ul>
+      </section>
+    </div>
+  );
+}
+
+function AccountPanel() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [account, setAccount] = useState<{ email: string } | null>(null);
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [message, setMessage] = useState('Checking account…');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/backend/api/v1/auth/me')
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Signed out');
+        return response.json() as Promise<{
+          data: { user: { email: string } };
+        }>;
+      })
+      .then((payload) => {
+        if (!active) return;
+        setAccount(payload.data.user);
+        setMessage('');
+      })
+      .catch(() => {
+        if (active) {
+          setAccount(null);
+          setMessage('Sign in to use a private watchlist and alerts.');
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setMessage('');
+    try {
+      const response = await fetch(`/backend/api/v1/auth/${mode}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const payload = (await response.json()) as {
+        data?: { user: { email: string } };
+        error?: { message?: string };
+      };
+      if (!response.ok || !payload.data)
+        throw new Error(payload.error?.message ?? 'Account request failed');
+      setAccount(payload.data.user);
+      setPassword('');
+      setMessage('Signed in. Private workspace data is now available.');
+    } catch (error) {
+      setMessage(
+        error instanceof Error ? error.message : 'Account request failed',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signOut() {
+    setBusy(true);
+    try {
+      const csrf = (await fetch('/backend/api/v1/auth/csrf').then((response) =>
+        response.json(),
+      )) as { data: { csrfToken: string } };
+      await fetch('/backend/api/v1/auth/logout', {
+        method: 'POST',
+        headers: { 'x-csrf-token': csrf.data.csrfToken },
+      });
+      setAccount(null);
+      setMessage('Signed out.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel settings-card account-card">
+      <div className="settings-title">
+        <div className="metric-icon blue">
+          <ShieldCheck size={16} />
+        </div>
+        <div>
+          <h2>Local account</h2>
+          <p>Private watchlist and alerts are tied to this account.</p>
+        </div>
+      </div>
+      {account ? (
+        <div className="account-state">
+          <b>{account.email}</b>
+          <button className="subtle-button" onClick={signOut} disabled={busy}>
+            Sign out
+          </button>
+        </div>
+      ) : (
+        <form className="account-form" onSubmit={submit}>
+          <label>
+            Email
+            <input
+              type="email"
+              required
+              maxLength={320}
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </label>
+          <label>
+            Password
+            <input
+              type="password"
+              required
+              minLength={12}
+              maxLength={128}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </label>
+          <div className="account-actions">
+            <button type="submit" className="subtle-button" disabled={busy}>
+              {busy
+                ? 'Please wait…'
+                : mode === 'login'
+                  ? 'Sign in'
+                  : 'Create account'}
+            </button>
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => setMode(mode === 'login' ? 'register' : 'login')}
+            >
+              {mode === 'login' ? 'Create account' : 'Use existing account'}
+            </button>
+          </div>
+        </form>
+      )}
+      {message && (
+        <p className="settings-note" role="status">
+          {message}
+        </p>
+      )}
+    </section>
+  );
+}
+
+type RequestState = {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  payload?: unknown;
+  error?: string;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function displayText(value: unknown) {
+  return typeof value === 'string' || typeof value === 'number'
+    ? String(value)
+    : null;
+}
+
+function unwrapData(payload: unknown): unknown {
+  if (!isRecord(payload)) return payload;
+  let data: unknown = payload.data;
+  if (isRecord(data) && 'data' in data) data = data.data;
+  return data;
+}
+
+function profileHandle(state: RequestState, fallback: string) {
+  const data = unwrapData(state.payload);
+  return isRecord(data) ? (displayText(data.handle) ?? fallback) : fallback;
+}
+
+function recordsFrom(payload: unknown): Record<string, unknown>[] {
+  const data = unwrapData(payload);
+  if (Array.isArray(data)) return data.filter(isRecord);
+  if (!isRecord(data)) return [];
+  if (Array.isArray(data.traders)) return data.traders.filter(isRecord);
+  if (Array.isArray(data.alerts)) return data.alerts.filter(isRecord);
+  if (Array.isArray(data.DEXTrades)) return data.DEXTrades.filter(isRecord);
+  if (Array.isArray(data.DEXTradeByTokens))
+    return data.DEXTradeByTokens.filter(isRecord);
+  if (Array.isArray(data.trades)) return data.trades.filter(isRecord);
+  return [data];
+}
+
+function ProviderDataState({
+  state,
+  title,
+}: {
+  state: RequestState;
+  title: string;
+}) {
+  if (state.status === 'loading')
+    return (
+      <section className="provider-records search-loading" role="status" aria-live="polite">
+        {[0, 1, 2, 3].map((i) => (
+          <div
+            key={i}
+            className="panel result-skeleton"
+            style={{ '--sk-delay': `${i * 0.07}s` } as CSSProperties}
+          >
+            <div className="sk-avatar" />
+            <div className="sk-body">
+              <div className="sk-line sk-wide" />
+              <div className="sk-line sk-narrow" />
+            </div>
+            <div className="sk-value" />
+          </div>
+        ))}
+      </section>
+    );
+  if (state.status === 'error')
+    return (
+      <section className="panel request-state error-state" role="alert">
+        <b>Could not load {title.toLowerCase()}</b>
+        <p>{state.error}</p>
+        <Link href="/settings">Review provider settings</Link>
+      </section>
+    );
+  if (state.status !== 'ready') return null;
+  const data = unwrapData(state.payload);
+  if (isRecord(data) && isRecord(data.profile)) {
+    const profile = data.profile;
+    const wallets = isRecord(profile.wallets) ? profile.wallets : {};
+    const balances = isRecord(data.balances) ? data.balances : {};
+    const holdings = Array.isArray(balances.holdings)
+      ? balances.holdings.filter(isRecord)
+      : [];
+    const positions = Array.isArray(data.positions)
+      ? data.positions.filter(isRecord)
+      : [];
+    const stats = isRecord(profile.stats) ? profile.stats : {};
+    const statsToDisplay: Array<[string, unknown]> = [
+      ['Followers', stats.followers],
+      ['Trades', stats.numTrades],
+      ['Volume', stats.totalVolumeUsd],
+    ];
+    const statValues = statsToDisplay.filter(
+      (entry): entry is [string, number] => typeof entry[1] === 'number',
+    );
+    return (
+      <section className="provider-records">
+        <article className="panel trader-card">
+          <div className="trader-card-avatar">
+            <Activity size={19} />
+          </div>
+          <div className="trader-card-main">
+            <h2>
+              {displayText(profile.displayName) ??
+                displayText(profile.handle) ??
+                'Trader'}
+            </h2>
+            <p>
+              @
+              {displayText(profile.twitter) ??
+                displayText(profile.handle) ??
+                'unknown'}
+            </p>
+            {displayText(profile.bio) && (
+              <p className="trader-bio">{displayText(profile.bio)}</p>
+            )}
+          </div>
+          <span className="source-badge">FOMO provider</span>
+        </article>
+        {statValues.length > 0 && (
+          <div className="trader-stats">
+            {statValues.map(([label, value]) => (
+              <article className="panel" key={String(label)}>
+                <small>{label}</small>
+                <b>
+                  {label === 'Volume'
+                    ? `$${Number(value).toLocaleString()}`
+                    : Number(value).toLocaleString()}
+                </b>
+              </article>
+            ))}
+          </div>
+        )}
+        <div className="wallet-cards">
+          {(
+            [
+              ['Solana wallet', wallets.solana],
+              ['EVM wallet', wallets.evm],
+            ] as const
+          ).map(([label, address]) => (
+            <article className="panel wallet-card" key={String(label)}>
+              <small>{label}</small>
+              <b>{displayText(address) ?? 'No linked wallet reported'}</b>
+            </article>
+          ))}
+        </div>
+        {holdings.length > 0 && (
+          <section className="panel provider-table">
+            <h3>Open positions · {holdings.length} holdings returned</h3>
+            {holdings.map((row, index) => (
+              <ProviderRecord
+                key={
+                  displayText(row.tokenAddress) ??
+                  displayText(row.symbol) ??
+                  String(index)
+                }
+                row={row}
+                index={index}
+              />
+            ))}
+          </section>
+        )}
+        {positions.length > 0 && (
+          <section className="panel provider-table">
+            <h3>Recent trades · {positions.length} trades returned</h3>
+            {positions.map((row, index) => (
+              <ProviderRecord
+                key={displayText(row.id) ?? String(index)}
+                row={row}
+                index={index}
+              />
+            ))}
+          </section>
+        )}
+      </section>
+    );
+  }
+  const rows = recordsFrom(state.payload);
+  if (!rows.length) {
+    const backendMessage =
+      isRecord(state.payload) && typeof state.payload.message === 'string'
+        ? state.payload.message
+        : null;
+    const isUnconfigured =
+      isRecord(state.payload) && state.payload.providerStatus === 'unconfigured';
+    return (
+      <section className="panel research-empty">
+        <div className="empty-mark">
+          <Activity size={19} />
+        </div>
+        <h2>{isUnconfigured ? 'Provider not configured' : 'No records returned'}</h2>
+        <p>
+          {backendMessage ??
+            'The provider returned an empty result for this query.'}
+        </p>
+        {isUnconfigured && (
+          <Link href="/settings">
+            Review provider settings <ExternalLink size={13} />
+          </Link>
+        )}
+      </section>
+    );
+  }
+  return (
+    <section className="provider-records">
+      <div className="provider-list-heading">
+        <b>
+          {rows.length} provider record{rows.length === 1 ? '' : 's'}
+        </b>
+        <span>Values shown only when supplied by the source</span>
+      </div>
+      {rows.map((row, index) => (
+        <ProviderRecord
+          key={
+            displayText(row.id) ?? displayText(row.signature) ?? String(index)
+          }
+          row={row}
+          index={index}
+        />
+      ))}
+    </section>
+  );
+}
+
+function ProviderRecord({ row, index = 0 }: { row: Record<string, unknown>; index?: number }) {
+  const token = isRecord(row.token) ? row.token : {};
+  const transaction = isRecord(row.Transaction)
+    ? row.Transaction
+    : isRecord(row.transaction)
+      ? row.transaction
+      : {};
+  const trade = isRecord(row.Trade)
+    ? row.Trade
+    : isRecord(row.trade)
+      ? row.trade
+      : {};
+  const label =
+    displayText(row.handle) ??
+    displayText(row.subject) ??
+    displayText(token.symbol) ??
+    displayText(token.address) ??
+    displayText(row.tokenAddress) ??
+    displayText(transaction.Signature) ??
+    displayText(row.id) ??
+    'Provider record';
+  const subtitle =
+    displayText(row.displayName) ??
+    displayText(row.type) ??
+    displayText(row.side) ??
+    displayText(row.kind) ??
+    displayText(row.platform) ??
+    displayText(trade.Dex);
+  const metric = [
+    'pnlUsd',
+    'pnl24hUsd',
+    'realizedPnlUsd',
+    'unrealizedPnlUsd',
+    'usdValue',
+    'valueUsd',
+    'totalVolumeUsd',
+  ]
+    .map((key) => [key, row[key]] as const)
+    .find(([, value]) => typeof value === 'number');
+  return (
+    <article className="panel provider-record" style={{ '--idx': index } as CSSProperties}>
+      <div className="provider-record-avatar">
+        {typeof row.avatarUrl === 'string' ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={row.avatarUrl} alt="" width={32} height={32} />
+        ) : (
+          <Activity size={16} />
+        )}
+      </div>
+      <div>
+        {typeof row.handle === 'string' ? (
+          <Link
+            href={`/traders/${encodeURIComponent(
+              displayText(row.id) ?? row.handle,
+            )}`}
+          >
+            <b>{label}</b>
+          </Link>
+        ) : (
+          <b>{label}</b>
+        )}
+        <small>{subtitle ?? 'Verified provider record'}</small>
+      </div>
+      {metric && (
+        <strong>
+          {metric[0].toLowerCase().includes('pnl') ? 'PnL ' : ''}$
+          {Number(metric[1]).toLocaleString(undefined, {
+            maximumFractionDigits: 2,
+          })}
+        </strong>
+      )}
+    </article>
+  );
+}
+
+function EthLogo({ size = 20 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M10 2L3.5 10.5 10 13.5 16.5 10.5Z" fill="#627EEA" fillOpacity=".65"/>
+      <path d="M10 13.5l6.5-3L10 18l-6.5-4.5Z" fill="#627EEA"/>
+      <path d="M10 2v11.5L3.5 10.5Z" fill="#627EEA" fillOpacity=".4"/>
+      <path d="M10 13.5V18l-6.5-4.5Z" fill="#627EEA" fillOpacity=".65"/>
+    </svg>
+  );
+}
+
+function SolLogo({ size = 20 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M3 4.5h12l2 2.5H5Z" fill="#9945FF"/>
+      <path d="M3 9.5h12l2 2.5H5Z" fill="#8B5CF6"/>
+      <path d="M5 14.5h12l-2-2.5H3Z" fill="#14F195"/>
+    </svg>
+  );
+}
+
+function SaveResearchButton({
+  subject,
+  kind,
+  initialChain,
+}: {
+  subject: string;
+  kind: 'fomo' | 'wallet';
+  initialChain?: 'svm' | 'evm';
+}) {
+  const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [chain, setChain] = useState<'svm' | 'evm'>(
+    initialChain ?? (subject.startsWith('0x') ? 'evm' : 'svm'),
+  );
+  const [label, setLabel] = useState('');
+
+  async function save() {
+    setStatus('saving');
+    try {
+      const body: Record<string, string> = { subject, kind };
+      if (kind === 'wallet') {
+        body.chain = chain;
+        if (label.trim()) body.label = label.trim();
+      }
+      const response = await fetchWithCsrf('/backend/api/v1/watchlist', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error();
+      setStatus('saved');
+    } catch {
+      setStatus('error');
+    }
+  }
+
+  if (kind === 'fomo') {
+    return (
+      <div className="save-row">
+        <button className="subtle-button" onClick={save} disabled={status === 'saving'}>
+          {status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved to watchlist' : 'Add to watchlist'}
+        </button>
+        {status === 'error' && <span role="alert">Could not save. Check database setup.</span>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="save-wallet-form">
+      <div className="chain-picker">
+        <button
+          type="button"
+          className={`chain-btn${chain === 'svm' ? ' active' : ''}`}
+          onClick={() => setChain('svm')}
+        >
+          <SolLogo size={18} />
+          SVM · Solana
+        </button>
+        <button
+          type="button"
+          className={`chain-btn${chain === 'evm' ? ' active' : ''}`}
+          onClick={() => setChain('evm')}
+        >
+          <EthLogo size={18} />
+          EVM · Ethereum
+        </button>
+      </div>
+      <input
+        className="wallet-label-input"
+        type="text"
+        placeholder="Label (optional)"
+        value={label}
+        onChange={(e) => setLabel(e.target.value)}
+        maxLength={64}
+        disabled={status === 'saved'}
+      />
+      <button
+        className="subtle-button"
+        onClick={save}
+        disabled={status === 'saving' || status === 'saved'}
+      >
+        {status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved' : 'Add to watchlist'}
+      </button>
+      {status === 'error' && <span role="alert">Could not save. Check database setup.</span>}
+    </div>
+  );
+}
+
+function WatchlistView({ state }: { state: RequestState }) {
+  if (state.status === 'loading')
+    return <ProviderDataState state={state} title="watchlist" />;
+  if (state.status === 'error')
+    return <ProviderDataState state={state} title="watchlist" />;
+  const records = state.status === 'ready' ? recordsFrom(state.payload) : [];
+  if (!records.length)
+    return (
+      <section className="panel research-empty">
+        <div className="empty-mark">
+          <List size={19} />
+        </div>
+        <h2>Your watchlist is empty</h2>
+        <p>Save trader profiles and wallet addresses to monitor them here.</p>
+        <Link href="/discover">
+          Discover traders <ExternalLink size={13} />
+        </Link>
+      </section>
+    );
+  return (
+    <section className="provider-records">
+      {records.map((record, index) => (
+        <WatchlistRow key={String(record.id)} record={record} index={index} />
+      ))}
+    </section>
+  );
+}
+
+function WatchlistRow({ record, index = 0 }: { record: Record<string, unknown>; index?: number }) {
+  const [removed, setRemoved] = useState(false);
+  async function remove() {
+    const response = await fetchWithCsrf(
+      `/backend/api/v1/watchlist/${encodeURIComponent(String(record.id))}`,
+      { method: 'DELETE' },
+    );
+    if (response.ok) setRemoved(true);
+  }
+  if (removed) return null;
+  const isWallet = record.kind === 'wallet';
+  const address = String(record.subject ?? '');
+  const isEvm = address.startsWith('0x');
+  const chainLabel = isEvm ? 'EVM' : 'SVM';
+  const shortAddr = address.length > 16
+    ? `${address.slice(0, 8)}…${address.slice(-6)}`
+    : address;
+  return (
+    <article className="panel provider-record" style={{ '--idx': index } as CSSProperties}>
+      <div className="watchlist-row-info">
+        {isWallet && (
+          <span className="chain-badge">
+            {isEvm ? <EthLogo size={14} /> : <SolLogo size={14} />}
+            {chainLabel}
+          </span>
+        )}
+        <b>{record.label ? displayText(record.label as string) : (isWallet ? shortAddr : displayText(record.subject))}</b>
+        {isWallet && !!record.label && <code className="watchlist-addr">{shortAddr}</code>}
+        {!isWallet && <small>{displayText(record.kind)}</small>}
+      </div>
+      <button className="remove-button" onClick={remove}>
+        Remove
+      </button>
+    </article>
+  );
+}
+
+async function fetchWithCsrf(input: RequestInfo | URL, init: RequestInit = {}) {
+  const tokenResponse = await fetch('/backend/api/v1/auth/csrf');
+  if (!tokenResponse.ok)
+    throw new Error('Sign in before changing private workspace data.');
+  const payload = (await tokenResponse.json()) as {
+    data?: { csrfToken?: string };
+  };
+  const csrfToken = payload.data?.csrfToken;
+  if (!csrfToken)
+    throw new Error('Could not verify this request. Sign in again.');
+  const headers = new Headers(init.headers);
+  headers.set('x-csrf-token', csrfToken);
+  return fetch(input, { ...init, headers });
+}

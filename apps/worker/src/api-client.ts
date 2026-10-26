@@ -1,0 +1,41 @@
+import { z } from 'zod';
+
+const apiBase = (
+  process.env.API_INTERNAL_URL ?? 'http://localhost:4000'
+).replace(/\/$/, '');
+
+const watchedEntrySchema = z.object({
+  subject: z.string(),
+  kind: z.enum(['x', 'fomo', 'wallet']),
+});
+const watchlistResponseSchema = z.object({ data: z.array(watchedEntrySchema) });
+
+export async function callApi(path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has('content-type'))
+    headers.set('content-type', 'application/json');
+  if (process.env.API_ACCESS_TOKEN)
+    headers.set('authorization', `Bearer ${process.env.API_ACCESS_TOKEN}`);
+  const response = await fetch(`${apiBase}${path}`, {
+    ...init,
+    headers,
+    signal: init.signal ?? AbortSignal.timeout(15_000),
+  });
+  if (!response.ok)
+    throw new Error(`Internal API returned HTTP ${response.status}`);
+  return response;
+}
+
+export async function internalFetch(path: string, init: RequestInit = {}) {
+  const workerToken = process.env.WORKER_INGEST_TOKEN;
+  if (!workerToken) throw new Error('WORKER_INGEST_TOKEN is not configured');
+  return callApi(path, {
+    ...init,
+    headers: { ...init.headers, 'x-worker-token': workerToken },
+  });
+}
+
+export async function getWatchlist() {
+  const response = await internalFetch('/internal/v1/watchlist');
+  return watchlistResponseSchema.parse(await response.json()).data;
+}

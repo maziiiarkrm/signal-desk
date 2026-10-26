@@ -1,0 +1,50 @@
+import type { NextRequest } from 'next/server';
+
+type RouteContext = { params: Promise<{ path: string[] }> };
+
+async function proxy(request: NextRequest, context: RouteContext) {
+  const { path } = await context.params;
+  const base = (
+    process.env.API_INTERNAL_URL ?? 'http://localhost:4000'
+  ).replace(/\/$/, '');
+  const target = `${base}/${path.map(encodeURIComponent).join('/')}${request.nextUrl.search}`;
+  const headers = new Headers();
+  const contentType = request.headers.get('content-type');
+  if (contentType) headers.set('content-type', contentType);
+  headers.set('accept', 'application/json');
+  const cookie = request.headers.get('cookie');
+  if (cookie) headers.set('cookie', cookie);
+  const csrfToken = request.headers.get('x-csrf-token');
+  if (csrfToken) headers.set('x-csrf-token', csrfToken);
+  const origin = request.headers.get('origin');
+  if (origin) headers.set('origin', origin);
+  const accessToken = process.env.API_ACCESS_TOKEN;
+  if (accessToken) headers.set('authorization', `Bearer ${accessToken}`);
+  const body = ['GET', 'HEAD'].includes(request.method)
+    ? undefined
+    : await request.arrayBuffer();
+  const upstream = await fetch(target, {
+    method: request.method,
+    headers,
+    body,
+    cache: 'no-store',
+  });
+  const responseHeaders = new Headers();
+  const upstreamType = upstream.headers.get('content-type');
+  if (upstreamType) responseHeaders.set('content-type', upstreamType);
+  const setCookie = upstream.headers.get('set-cookie');
+  if (setCookie) responseHeaders.set('set-cookie', setCookie);
+  responseHeaders.set('cache-control', 'no-store');
+  return new Response(
+    upstream.status === 204 ? null : await upstream.arrayBuffer(),
+    {
+      status: upstream.status,
+      headers: responseHeaders,
+    },
+  );
+}
+
+export const GET = proxy;
+export const POST = proxy;
+export const PATCH = proxy;
+export const DELETE = proxy;

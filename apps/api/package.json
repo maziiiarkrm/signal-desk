@@ -1,0 +1,36 @@
+{
+  "name": "@cti/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "lint": "eslint src prisma/seed.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --passWithNoTests",
+    "test:providers:integration": "node prisma/with-env.mjs test-providers",
+    "test:db": "node prisma/with-env.mjs test-db",
+    "db:migrate": "node prisma/with-env.mjs migrate dev",
+    "db:deploy": "node prisma/with-env.mjs migrate deploy",
+    "db:seed": "node prisma/with-env.mjs seed"
+  },
+  "dependencies": {
+    "@cti/shared": "workspace:*",
+    "@fastify/cookie": "9.3.1",
+    "@fastify/cors": "9.0.1",
+    "@prisma/client": "6.1.0",
+    "argon2": "0.41.1",
+    "dotenv": "16.4.7",
+    "fastify": "4.28.1",
+    "pino": "9.6.0",
+    "zod": "3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "prisma": "6.1.0",
+    "tsx": "4.19.2",
+    "typescript": "5.7.2",
+    "vitest": "2.1.8"
+  }
+}
