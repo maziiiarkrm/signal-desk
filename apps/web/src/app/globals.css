@@ -1428,3 +1428,140 @@ body { background: #101112; }
   .alert-item-main { width: calc(100% - 24px); }
   .alert-read-button { margin-left: 20px; }
 }
+
+/* Lookup: clear mode selection, network cards, and a focused address field. */
+.discover-search-card.panel {
+  width: min(100%, 760px);
+  max-width: 760px;
+  margin: 10px 0 18px;
+  padding: 22px;
+  overflow: visible;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 24px;
+  background: #202224;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.14);
+}
+.lookup-mode-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 20px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.045);
+  border-radius: 14px;
+  background: #191b1d;
+}
+.lookup-mode-tabs .provider-tab {
+  min-width: 0;
+  margin: 0;
+  padding: 11px 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.lookup-mode-tabs .provider-tab:hover { background: rgba(255, 255, 255, 0.035); color: var(--text); }
+.lookup-mode-tabs .provider-tab.active {
+  border-color: rgba(255, 255, 255, 0.06);
+  background: #2b2e30;
+  color: var(--text);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+.network-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 16px;
+  border: 0;
+}
+.network-tabs .provider-tab {
+  justify-content: flex-start;
+  gap: 11px;
+  min-width: 0;
+  min-height: 66px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #1a1c1e;
+  color: var(--text-2);
+  text-align: left;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+.network-tabs .provider-tab:hover { border-color: var(--line-md); background: #222527; color: var(--text); }
+.network-tabs .provider-tab.active {
+  border-color: rgba(199, 244, 59, 0.42);
+  background: rgba(199, 244, 59, 0.065);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px rgba(199, 244, 59, 0.06);
+}
+.network-option-copy { display: grid; gap: 4px; min-width: 0; }
+.network-option-copy b { overflow: hidden; color: inherit; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.network-option-copy small { color: var(--muted); font-size: 10px; font-weight: 450; }
+.robinhood-chain-logo {
+  display: block;
+  flex: 0 0 auto;
+  border-radius: 7px;
+  object-fit: cover;
+}
+.source-tabs { gap: 8px; margin: 0 0 15px; border: 0; }
+.source-tabs .provider-tab {
+  flex: 0 0 auto;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: #1a1c1e;
+  color: var(--text-2);
+}
+.source-tabs .provider-tab.active {
+  border-color: rgba(199, 244, 59, 0.36);
+  background: rgba(199, 244, 59, 0.07);
+  color: var(--text);
+}
+.discover-search-card .discover-search-form {
+  min-height: 58px;
+  gap: 12px;
+  padding: 7px 8px 7px 14px;
+  border: 1px solid var(--line-md);
+  border-radius: 15px;
+  background: #181a1b;
+  color: var(--muted);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.discover-search-card .discover-search-form:focus-within {
+  border-color: rgba(199, 244, 59, 0.48);
+  box-shadow: 0 0 0 3px rgba(199, 244, 59, 0.08);
+}
+.discover-search-card .discover-search-form input { font-size: 13px; }
+.discover-search-card .discover-search-form input::placeholder { font-size: 12px; }
+.discover-search-card .discover-search-form button {
+  min-height: 42px;
+  padding: 0 20px;
+  border-radius: 12px;
+  background: var(--lime);
+  color: var(--lime-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+.discover-search-card .discover-search-form button:hover { background: var(--lime-dim); opacity: 1; }
+.discover-search-card .discover-search-error { padding: 10px 3px 0; }
+.lookup-guidance {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  margin: 4px 0 20px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.lookup-guidance svg { flex: 0 0 auto; color: var(--lime); }
+@media (max-width: 560px) {
+  .discover-search-card.panel { padding: 16px; border-radius: 20px; }
+  .network-tabs { grid-template-columns: 1fr; gap: 8px; }
+  .network-tabs .provider-tab { min-height: 60px; }
+  .discover-search-card .discover-search-form { gap: 8px; padding-left: 10px; }
+  .discover-search-card .discover-search-form button { padding: 0 13px; }
+}

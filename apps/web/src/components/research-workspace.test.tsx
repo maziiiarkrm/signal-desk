@@ -25,8 +25,8 @@ describe('unified research lookup', () => {
     render(<ResearchWorkspace section="discover" initialLookupMode="wallet" />);
 
     expect(screen.getByRole('button', { name: 'Wallet address' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Solana' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Robinhood Chain' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Solana/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Robinhood Chain/ })).toBeTruthy();
     expect(screen.getByRole('textbox', { name: 'Paste Solana wallet address' })).toBeTruthy();
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Paste Solana wallet address' }), {
@@ -48,7 +48,7 @@ describe('unified research lookup', () => {
       json: async () => ({ providers: {} }),
     })));
     render(<ResearchWorkspace section="discover" initialLookupMode="wallet" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Robinhood Chain' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Robinhood Chain/ }));
     const input = screen.getByRole('textbox', { name: 'Paste Robinhood Chain wallet address' });
     fireEvent.change(input, { target: { value: '0x1234567890123456789012345678901234567890' } });
     fireEvent.click(screen.getByRole('button', { name: 'Look up' }));

@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import React from 'react';
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   Activity,
   Bell,
@@ -306,7 +306,7 @@ export function ResearchWorkspace({
                     </div>
                     {lookupMode === 'trader' ? (
                       <>
-                        <div className="provider-tabs">
+                        <div className="provider-tabs source-tabs">
                           <button
                             type="button"
                             className={`provider-tab${selectedProvider === 'fomo' ? ' active' : ''}`}
@@ -355,7 +355,7 @@ export function ResearchWorkspace({
                       </>
                     ) : (
                       <>
-                        <div className="provider-tabs">
+                        <div className="provider-tabs network-tabs" role="group" aria-label="Select network">
                           <button
                             type="button"
                             className={`provider-tab${selectedWalletChain === 'svm' ? ' active' : ''}`}
@@ -366,8 +366,11 @@ export function ResearchWorkspace({
                               setSearchError('');
                             }}
                           >
-                            <SolLogo size={18} />
-                            Solana
+                            <SolLogo size={28} />
+                            <span className="network-option-copy">
+                              <b>Solana</b>
+                              <small>Solana network</small>
+                            </span>
                           </button>
                           <button
                             type="button"
@@ -379,8 +382,11 @@ export function ResearchWorkspace({
                               setSearchError('');
                             }}
                           >
-                            <EthLogo size={18} />
-                            Robinhood Chain
+                            <RobinhoodChainLogo size={28} />
+                            <span className="network-option-copy">
+                              <b>Robinhood Chain</b>
+                              <small>EVM network</small>
+                            </span>
                           </button>
                         </div>
                         <form className="discover-search-form" onSubmit={submitSearch}>
@@ -406,22 +412,30 @@ export function ResearchWorkspace({
                   </div>
                 ) : section === 'wallet' ? (
                   <div className="discover-search-card panel">
-                    <div className="provider-tabs">
+                    <div className="provider-tabs network-tabs" role="group" aria-label="Select network">
                       <button
                         type="button"
                         className={`provider-tab${selectedWalletChain === 'svm' ? ' active' : ''}`}
+                        aria-pressed={selectedWalletChain === 'svm'}
                         onClick={() => { setSelectedWalletChain('svm'); setSearch(''); setSearchError(''); }}
                       >
-                        <SolLogo size={18} />
-                        SVM · Solana
+                        <SolLogo size={24} />
+                        <span className="network-option-copy">
+                          <b>Solana</b>
+                          <small>Solana network</small>
+                        </span>
                       </button>
                       <button
                         type="button"
                         className={`provider-tab${selectedWalletChain === 'evm' ? ' active' : ''}`}
+                        aria-pressed={selectedWalletChain === 'evm'}
                         onClick={() => { setSelectedWalletChain('evm'); setSearch(''); setSearchError(''); }}
                       >
-                        <EthLogo size={18} />
-                        EVM · Robinhood Chain
+                        <RobinhoodChainLogo size={24} />
+                        <span className="network-option-copy">
+                          <b>Robinhood Chain</b>
+                          <small>EVM network</small>
+                        </span>
                       </button>
                     </div>
                     <form className="discover-search-form" onSubmit={submitSearch}>
@@ -497,7 +511,16 @@ export function ResearchWorkspace({
                   </section>
                 )
               )}
-              {section !== 'alerts' && (
+              {section === 'discover' ? (
+                <div className="lookup-guidance">
+                  <ShieldCheck size={15} aria-hidden="true" />
+                  <span>
+                    {lookupMode === 'wallet'
+                      ? 'Read-only lookup · no wallet connection required'
+                      : 'Search public profiles · read-only research'}
+                  </span>
+                </div>
+              ) : section !== 'alerts' ? (
                 <section className="panel provenance">
                   <b>Data integrity</b>
                   <span>
@@ -505,7 +528,7 @@ export function ResearchWorkspace({
                     shown.
                   </span>
                 </section>
-              )}
+              ) : null}
             </>
           )}
           <footer>
@@ -1003,23 +1026,39 @@ function ProviderRecord({ row, index = 0 }: { row: Record<string, unknown>; inde
   );
 }
 
-function EthLogo({ size = 20 }: { size?: number }) {
+function RobinhoodChainLogo({ size = 20 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
-      <path d="M10 2L3.5 10.5 10 13.5 16.5 10.5Z" fill="#627EEA" fillOpacity=".65"/>
-      <path d="M10 13.5l6.5-3L10 18l-6.5-4.5Z" fill="#627EEA"/>
-      <path d="M10 2v11.5L3.5 10.5Z" fill="#627EEA" fillOpacity=".4"/>
-      <path d="M10 13.5V18l-6.5-4.5Z" fill="#627EEA" fillOpacity=".65"/>
-    </svg>
+    <img
+      className="robinhood-chain-logo"
+      src="/robinhood-chain-avatar.jpg"
+      alt=""
+      width={size}
+      height={size}
+    />
   );
 }
 
 function SolLogo({ size = 20 }: { size?: number }) {
+  const gradientId = useId().replaceAll(':', '');
   return (
-    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden="true">
-      <path d="M3 4.5h12l2 2.5H5Z" fill="#9945FF"/>
-      <path d="M3 9.5h12l2 2.5H5Z" fill="#8B5CF6"/>
-      <path d="M5 14.5h12l-2-2.5H3Z" fill="#14F195"/>
+    <svg width={size} height={size} viewBox="0 0 256 256" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id={`${gradientId}-sol-top`} x1="8" y1="58" x2="248" y2="58" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#6295ED" />
+          <stop offset="1" stopColor="#14F195" />
+        </linearGradient>
+        <linearGradient id={`${gradientId}-sol-middle`} x1="8" y1="112" x2="248" y2="112" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#9945FF" />
+          <stop offset="1" stopColor="#14F195" />
+        </linearGradient>
+        <linearGradient id={`${gradientId}-sol-bottom`} x1="8" y1="200" x2="248" y2="200" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#9945FF" />
+          <stop offset="1" stopColor="#6295ED" />
+        </linearGradient>
+      </defs>
+      <path d="M48 60h174c5 0 7.5 5.9 4 9.4L201 94H27c-5 0-7.5-5.9-4-9.4L48 60Z" fill={`url(#${gradientId}-sol-top)`} />
+      <path d="M27 112h174l25 24.6c3.5 3.5 1 9.4-4 9.4H48l-25-24.6c-3.5-3.5-1-9.4 4-9.4Z" fill={`url(#${gradientId}-sol-middle)`} />
+      <path d="M48 164h174c5 0 7.5 5.9 4 9.4L201 198H27c-5 0-7.5-5.9-4-9.4L48 164Z" fill={`url(#${gradientId}-sol-bottom)`} />
     </svg>
   );
 }
@@ -1086,7 +1125,7 @@ function SaveResearchButton({
           className={`chain-btn${chain === 'evm' ? ' active' : ''}`}
           onClick={() => setChain('evm')}
         >
-          <EthLogo size={18} />
+          <RobinhoodChainLogo size={18} />
           EVM · Robinhood Chain
         </button>
       </div>
