@@ -1,0 +1,229 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import type { FastifyInstance } from 'fastify';
+import type { TokenMetadataResolver } from './providers/token-metadata.js';
+import { createApiApp } from './app.js';
+
+const enabled = process.env.RUN_DB_INTEGRATION === 'true';
+const describeDatabase = describe.skipIf(!enabled);
+const db = new PrismaClient();
+
+describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
+  let app: FastifyInstance | undefined;
+  const emailA = `catalog-a-${randomUUID()}@example.test`;
+  const emailB = `catalog-b-${randomUUID()}@example.test`;
+  const suffix = randomUUID().replaceAll('-', '').slice(0, 20);
+  const solanaAddress = 'So11111111111111111111111111111111111111112';
+  const evmAddress = `0x${suffix.padEnd(40, 'a').slice(0, 40)}`;
+
+  afterAll(async () => {
+    await app?.close();
+    await db.user.deleteMany({ where: { email: { in: [emailA, emailB] } } });
+    await db.$disconnect();
+  });
+
+  it('enforces ownership, wallet/person label rules, legacy confirmation, and unresolved coin persistence', async () => {
+    const metadataResolver = {
+      resolve: async () => ({
+        name: null,
+        symbol: null,
+        source: null,
+        status: 'unresolved' as const,
+        fetchedAt: new Date(),
+      }),
+    } as TokenMetadataResolver;
+    app = await createApiApp({
+      prisma: db,
+      tokenMetadataResolver: metadataResolver,
+    });
+
+    const register = async (email: string) => {
+      const response = await app!.inject({
+        method: 'POST',
+        url: '/api/v1/auth/register',
+        payload: { email, password: 'correct horse battery staple' },
+      });
+      expect(response.statusCode).toBe(201);
+      return {
+        cookie: String(response.headers['set-cookie']).split(';')[0]!,
+        csrf: response.json().csrfToken as string,
+        userId: response.json().data.user.id as string,
+      };
+    };
+    const userA = await register(emailA);
+    const userB = await register(emailB);
+    const headers = (user: typeof userA) => ({
+      cookie: user.cookie,
+      'x-csrf-token': user.csrf,
+      'content-type': 'application/json',
+    });
+
+    const unauthenticated = await app.inject({
+      method: 'GET',
+      url: '/api/v1/watchlist/catalog',
+    });
+    expect(unauthenticated.statusCode).toBe(401);
+
+    const personResponse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/people',
+      headers: headers(userA),
+      payload: { name: 'Alex' },
+    });
+    expect(personResponse.statusCode).toBe(201);
+    const personId = personResponse.json().data.id as string;
+
+    const walletResponse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/wallets',
+      headers: headers(userA),
+      payload: {
+        network: 'solana',
+        address: solanaAddress,
+        label: 'Trading wallet',
+      },
+    });
+    expect(walletResponse.statusCode).toBe(201);
+    const walletId = walletResponse.json().data.id as string;
+    expect(walletResponse.json().data.label).toBe('Trading wallet');
+    const duplicateWallet = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/wallets',
+      headers: headers(userA),
+      payload: { network: 'solana', address: solanaAddress, label: 'Duplicate' },
+    });
+    expect(duplicateWallet.statusCode).toBe(409);
+
+    const foreignAssignment = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/watchlist/wallets/${walletId}`,
+      headers: headers(userB),
+      payload: { personId },
+    });
+    expect(foreignAssignment.statusCode).toBe(404);
+
+    const assigned = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/watchlist/wallets/${walletId}`,
+      headers: headers(userA),
+      payload: { personId },
+    });
+    expect(assigned.statusCode).toBe(200);
+    expect(assigned.json().data).toMatchObject({ personId, label: null });
+
+    const lockedLabel = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/watchlist/wallets/${walletId}`,
+      headers: headers(userA),
+      payload: { label: 'Separate wallet name' },
+    });
+    expect(lockedLabel.statusCode).toBe(409);
+
+    const missingDetachLabel = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/watchlist/wallets/${walletId}`,
+      headers: headers(userA),
+      payload: { personId: null },
+    });
+    expect(missingDetachLabel.statusCode).toBe(400);
+
+    const detached = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/watchlist/wallets/${walletId}`,
+      headers: headers(userA),
+      payload: { personId: null, label: 'New wallet label' },
+    });
+    expect(detached.statusCode).toBe(200);
+    expect(detached.json().data).toMatchObject({
+      personId: null,
+      label: 'New wallet label',
+    });
+
+    await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/watchlist/wallets/${walletId}`,
+      headers: headers(userA),
+      payload: { personId },
+    });
+    const deleteWithoutLabels = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/watchlist/people/${personId}`,
+      headers: headers(userA),
+      payload: {},
+    });
+    expect(deleteWithoutLabels.statusCode).toBe(400);
+    expect(
+      await db.watchlistWallet.findUnique({ where: { id: walletId } }),
+    ).toMatchObject({ personId });
+
+    const deleteWithLabels = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/watchlist/people/${personId}`,
+      headers: headers(userA),
+      payload: { walletLabels: { [walletId]: 'After Alex' } },
+    });
+    expect(deleteWithLabels.statusCode).toBe(204);
+    expect(
+      await db.watchlistWallet.findUnique({ where: { id: walletId } }),
+    ).toMatchObject({ personId: null, label: 'After Alex' });
+
+    const coinResponse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/coins',
+      headers: headers(userA),
+      payload: { network: 'robinhood', address: evmAddress, alias: 'My coin' },
+    });
+    expect(coinResponse.statusCode).toBe(201);
+    expect(coinResponse.json().data).toMatchObject({
+      network: 'robinhood',
+      normalizedAddress: evmAddress.toLowerCase(),
+      alias: 'My coin',
+      metadataName: null,
+      metadataSymbol: null,
+      metadataStatus: 'unresolved',
+    });
+    const duplicateCoin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/coins',
+      headers: headers(userA),
+      payload: { network: 'robinhood', address: evmAddress },
+    });
+    expect(duplicateCoin.statusCode).toBe(409);
+
+    const legacyWallet = await db.watchlistEntry.create({
+      data: {
+        userId: userA.userId,
+        kind: 'wallet',
+        subject: evmAddress.toLowerCase(),
+        label: 'Old label is not reused',
+      },
+    });
+    const legacyConvert = await app.inject({
+      method: 'POST',
+      url: `/api/v1/watchlist/legacy-wallets/${legacyWallet.id}/convert`,
+      headers: headers(userA),
+      payload: { network: 'robinhood', label: 'Confirmed Robinhood wallet' },
+    });
+    expect(legacyConvert.statusCode).toBe(201);
+    expect(legacyConvert.json().data).toMatchObject({
+      network: 'robinhood',
+      normalizedAddress: evmAddress.toLowerCase(),
+      label: 'Confirmed Robinhood wallet',
+    });
+    expect(
+      await db.watchlistEntry.findUnique({ where: { id: legacyWallet.id } }),
+    ).toBeNull();
+
+    const userBList = await app.inject({
+      method: 'GET',
+      url: '/api/v1/watchlist/catalog',
+      headers: { cookie: userB.cookie },
+    });
+    expect(userBList.json().data).toMatchObject({
+      people: [],
+      wallets: [],
+      coins: [],
+    });
+  });
+});

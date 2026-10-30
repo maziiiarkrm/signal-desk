@@ -36,6 +36,16 @@ describe('API integration', () => {
     expect(response.json().error.code).toBe('UNAUTHENTICATED');
   });
 
+  it('protects the chain-aware watchlist catalog', async () => {
+    app = await createApiApp();
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/v1/watchlist/catalog',
+    });
+    expect(response.statusCode).toBe(401);
+    expect(response.json().error.code).toBe('UNAUTHENTICATED');
+  });
+
   it('rejects cross-origin authentication posts before account work', async () => {
     app = await createApiApp();
     const response = await app.inject({

@@ -607,6 +607,18 @@ Private to the owning User. Supports both trader handles and wallet addresses.
 | notes   | User-supplied free text                             |
 | Unique  | `(userId, kind, subject)`                           |
 
+### WatchlistPerson, WatchlistWallet, and WatchedCoin
+
+The chain-aware catalog is private to the owning user and separate from provider-resolved `TraderProfile`/`Wallet` identity records.
+
+| Entity | Important fields / invariants |
+|--------|-------------------------------|
+| `WatchlistPerson` | `userId`, display name, normalized name; a private grouping, not verified identity |
+| `WatchlistWallet` | `userId`, network (`solana` or `robinhood`), address, normalized address, optional `personId`, standalone label; unique per owner/network/address |
+| `WatchedCoin` | `userId`, network, contract/mint address, optional private alias, provider name/symbol/source/status/fetched timestamp; unique per owner/network/address |
+
+A standalone wallet must have a label. An assigned wallet has no wallet-specific label and inherits the person's display name. Deleting a person requires a new label for every attached wallet, in one transaction. Legacy flat wallet rows are converted only after the user selects a network and supplies a label.
+
 ### AlertPreference
 Per-user per-watchlist-entry alert configuration.
 
@@ -1073,6 +1085,8 @@ See `.env.example` for the full list.
 | `FOMO_API_KEY`      | Optional                                | Enables FOMO provider      |
 | `BITQUERY_API_TOKEN`| Optional                                | Enables Bitquery/Pump.fun  |
 | `X_API_BEARER_TOKEN`| Optional                                | Enables X identity lookup  |
+| `SOLANA_RPC_URL`    | Optional                                | Server-side Solana token metadata lookup; unresolved coins remain saveable |
+| `ROBINHOOD_RPC_URL` | Optional                                | Server-side Robinhood Chain RPC for ERC-20 metadata; mainnet chain ID 4663 |
 | `WEB_ORIGINS`       | Recommended                             | Comma-separated CORS origins|
 | `LOG_LEVEL`         | Optional (default `info`)               |                            |
 

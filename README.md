@@ -3,6 +3,7 @@
 Read-only research workspace for connecting public X identities with FOMO and Pump.fun trader profiles and wallets. No trading, wallet custody, signing, or private-key collection is implemented. Provider keys and recurring external work are opt-in; views show empty states until a provider is configured.
 
 **Full documentation is in [`documents/`](./documents/):**
+
 - [`documents/PRODUCT.md`](./documents/PRODUCT.md) — complete product specification, features, phases, definition of done
 - [`documents/ARCHITECTURE.md`](./documents/ARCHITECTURE.md) — engineering reference, data model, all subsystems
 - [`documents/TASKS.md`](./documents/TASKS.md) — task breakdown with completion status
@@ -41,6 +42,12 @@ The provider clients run in the API and worker only. The UI calls the same-origi
 - `FOMO_STREAM_ENABLED=true` connects to the documented FOMO alerts WebSocket and sends its documented `{ "action": "subscribe", "trader": "…" }` filter. Access requires Builder or higher; each connection consumes a credit. `PUMPFUN_STREAM_ENABLED=true` enables Bitquery's GraphQL subscription (Realtime DEXTrades is limited to the provider's recent window). `PUMPPORTAL_STREAM_ENABLED=true` enables new-token, migration, and saved-wallet account-trade subscriptions on one socket. `WORKER_SYNC_ENABLED=true` enables bounded watchlist synchronization, including up to five FOMO historical pages per handle per run. These stay disabled by default; streams and synchronization may consume provider credits.
 
 Copy `.env.example` to `.env`, set only the server-side keys you have access to, and restart the services. When enabling any provider key, set `API_ACCESS_TOKEN` to a new random secret; the API refuses to start with provider keys and no server-to-server token. To enable worker sync or ingestion, also set `WORKER_INGEST_TOKEN` to a different random secret. Do not use `NEXT_PUBLIC_*` for credentials. A configured key means the provider client can attempt a request; it does not guarantee the provider accepts the key or has data for a specific identity.
+
+### Chain-aware watchlist catalog
+
+The watchlist catalog supports private people, named standalone wallets, and coins identified by network plus address. V1 networks are Solana and Robinhood Chain (mainnet chain ID `4663`). A person is a user-created grouping, not verified ownership. Existing wallet entries from the older watchlist must be explicitly converted by selecting their network and entering a new label; the old record does not contain reliable chain information.
+
+Token name/symbol lookup uses server-side chain RPC calls: Metaplex metadata accounts on Solana and ERC-20 `name()`/`symbol()` on Robinhood Chain. Metadata is optional on both standards, so coins remain saveable by address and may show **unresolved**. Configure server-only `SOLANA_RPC_URL` and `ROBINHOOD_RPC_URL` for metadata lookup. Production does not fall back to public RPC endpoints; Robinhood documents its public endpoint as rate-limited and recommends a provider for production. A missing endpoint or missing on-chain metadata does not prevent saving a coin.
 
 ## Quality commands
 

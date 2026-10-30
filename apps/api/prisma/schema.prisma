@@ -7,14 +7,29 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum WatchlistNetwork {
+  solana
+  robinhood
+}
+
+enum TokenMetadataStatus {
+  resolved
+  unresolved
+  unconfigured
+  provider_error
+}
+
 model User {
-  id               String           @id @default(uuid()) @db.Uuid
-  email            String           @unique @db.VarChar(320)
-  passwordHash     String           @db.VarChar(255)
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
+  id               String            @id @default(uuid()) @db.Uuid
+  email            String            @unique @db.VarChar(320)
+  passwordHash     String            @db.VarChar(255)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
   sessions         UserSession[]
   watchlistEntries WatchlistEntry[]
+  watchlistPeople  WatchlistPerson[]
+  watchlistWallets WatchlistWallet[]
+  watchedCoins     WatchedCoin[]
   alertPreferences AlertPreference?
   alerts           Alert[]
 }
@@ -174,6 +189,60 @@ model WatchlistEntry {
   @@unique([userId, subject, kind])
   @@index([userId, createdAt])
   @@index([kind, subject])
+}
+
+model WatchlistPerson {
+  id             String            @id @default(uuid()) @db.Uuid
+  userId         String            @db.Uuid
+  name           String            @db.VarChar(64)
+  normalizedName String            @db.VarChar(64)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallets        WatchlistWallet[]
+
+  @@unique([id, userId])
+  @@unique([userId, normalizedName])
+  @@index([userId, createdAt])
+}
+
+model WatchlistWallet {
+  id                String           @id @default(uuid()) @db.Uuid
+  userId            String           @db.Uuid
+  network           WatchlistNetwork
+  address           String           @db.VarChar(128)
+  normalizedAddress String           @db.VarChar(128)
+  label             String?          @db.VarChar(64)
+  personId          String?          @db.Uuid
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  person            WatchlistPerson? @relation(fields: [personId, userId], references: [id, userId], onDelete: Restrict)
+
+  @@unique([userId, network, normalizedAddress])
+  @@index([userId, personId, createdAt])
+  @@index([network, normalizedAddress])
+}
+
+model WatchedCoin {
+  id                String              @id @default(uuid()) @db.Uuid
+  userId            String              @db.Uuid
+  network           WatchlistNetwork
+  address           String              @db.VarChar(128)
+  normalizedAddress String              @db.VarChar(128)
+  alias             String?             @db.VarChar(64)
+  metadataName      String?             @db.VarChar(191)
+  metadataSymbol    String?             @db.VarChar(64)
+  metadataSource    String?             @db.VarChar(64)
+  metadataStatus    TokenMetadataStatus @default(unresolved)
+  metadataFetchedAt DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, network, normalizedAddress])
+  @@index([userId, createdAt])
+  @@index([network, normalizedAddress])
 }
 
 model AlertPreference {

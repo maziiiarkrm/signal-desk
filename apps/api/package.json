@@ -20,6 +20,7 @@
     "@fastify/cookie": "9.3.1",
     "@fastify/cors": "9.0.1",
     "@prisma/client": "6.1.0",
+    "@solana/web3.js": "^1.98.0",
     "argon2": "0.41.1",
     "dotenv": "16.4.7",
     "fastify": "4.28.1",

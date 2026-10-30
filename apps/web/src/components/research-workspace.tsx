@@ -7,13 +7,13 @@ import {
   Activity,
   Bell,
   ExternalLink,
-  List,
   Search,
   ShieldCheck,
   Wallet,
   Zap,
 } from 'lucide-react';
 import { ProviderStatus } from './provider-status';
+import { WatchlistCatalog } from './watchlist-catalog';
 
 type Section =
   | 'discover'
@@ -140,7 +140,7 @@ export function ResearchWorkspace({
           : section === 'leaderboard'
             ? '/backend/api/v1/leaderboard'
             : section === 'watchlist'
-              ? '/backend/api/v1/watchlist'
+              ? null
               : section === 'trades' && identifier && queryKind === 'trader'
                 ? `/backend/api/v1/traders/${encodeURIComponent(identifier)}/trades`
                 : section === 'trades' && identifier && queryKind === 'wallet'
@@ -406,7 +406,7 @@ export function ResearchWorkspace({
                 <SaveResearchButton subject={identifier} kind="wallet" initialChain={selectedWalletChain} />
               )}
               {section === 'watchlist' ? (
-                <WatchlistView state={resource} />
+                <WatchlistCatalog />
               ) : section === 'discover' && searchResults.status !== 'idle' ? (
                 <ProviderDataState
                   state={searchResults}
@@ -1050,71 +1050,6 @@ function SaveResearchButton({
       </button>
       {status === 'error' && <span role="alert">Could not save. Check database setup.</span>}
     </div>
-  );
-}
-
-function WatchlistView({ state }: { state: RequestState }) {
-  if (state.status === 'loading')
-    return <ProviderDataState state={state} title="watchlist" />;
-  if (state.status === 'error')
-    return <ProviderDataState state={state} title="watchlist" />;
-  const records = state.status === 'ready' ? recordsFrom(state.payload) : [];
-  if (!records.length)
-    return (
-      <section className="panel research-empty">
-        <div className="empty-mark">
-          <List size={19} />
-        </div>
-        <h2>Your watchlist is empty</h2>
-        <p>Save trader profiles and wallet addresses to monitor them here.</p>
-        <Link href="/discover">
-          Discover traders <ExternalLink size={13} />
-        </Link>
-      </section>
-    );
-  return (
-    <section className="provider-records">
-      {records.map((record, index) => (
-        <WatchlistRow key={String(record.id)} record={record} index={index} />
-      ))}
-    </section>
-  );
-}
-
-function WatchlistRow({ record, index = 0 }: { record: Record<string, unknown>; index?: number }) {
-  const [removed, setRemoved] = useState(false);
-  async function remove() {
-    const response = await fetchWithCsrf(
-      `/backend/api/v1/watchlist/${encodeURIComponent(String(record.id))}`,
-      { method: 'DELETE' },
-    );
-    if (response.ok) setRemoved(true);
-  }
-  if (removed) return null;
-  const isWallet = record.kind === 'wallet';
-  const address = String(record.subject ?? '');
-  const isEvm = address.startsWith('0x');
-  const chainLabel = isEvm ? 'EVM' : 'SVM';
-  const shortAddr = address.length > 16
-    ? `${address.slice(0, 8)}…${address.slice(-6)}`
-    : address;
-  return (
-    <article className="panel provider-record" style={{ '--idx': index } as CSSProperties}>
-      <div className="watchlist-row-info">
-        {isWallet && (
-          <span className="chain-badge">
-            {isEvm ? <EthLogo size={14} /> : <SolLogo size={14} />}
-            {chainLabel}
-          </span>
-        )}
-        <b>{record.label ? displayText(record.label as string) : (isWallet ? shortAddr : displayText(record.subject))}</b>
-        {isWallet && !!record.label && <code className="watchlist-addr">{shortAddr}</code>}
-        {!isWallet && <small>{displayText(record.kind)}</small>}
-      </div>
-      <button className="remove-button" onClick={remove}>
-        Remove
-      </button>
-    </article>
   );
 }
 

@@ -998,3 +998,88 @@ footer {
   border-radius: 3px;
   word-break: break-all;
 }
+
+/* ── Chain-aware watchlist catalog ───────────────────────────── */
+.catalog-workspace { display: grid; gap: 22px; }
+.catalog-message { margin: 0; color: var(--text-2); }
+.catalog-forms,
+.catalog-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.catalog-section { display: grid; gap: 10px; }
+.catalog-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.catalog-section-heading > div,
+.catalog-card-title,
+.catalog-actions,
+.catalog-wallet-list li,
+.catalog-wallet-list li > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.catalog-section-heading h2,
+.catalog-form h2 { margin: 0; font-size: 15px; }
+.catalog-section-heading > span,
+.catalog-form p,
+.catalog-card small,
+.catalog-private-note,
+.catalog-empty { color: var(--muted); font-size: 11px; }
+.catalog-form,
+.catalog-card { display: grid; gap: 10px; align-content: start; min-width: 0; }
+.catalog-form label,
+.catalog-card label,
+.catalog-delete-form label {
+  display: grid;
+  gap: 5px;
+  color: var(--text-2);
+  font-size: 11px;
+}
+.catalog-form input,
+.catalog-form select,
+.catalog-card input,
+.catalog-card select,
+.catalog-delete-form input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-md);
+  border-radius: var(--r-xs);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+.catalog-card code { overflow-wrap: anywhere; color: var(--muted); font-size: 11px; }
+.catalog-card form { display: grid; gap: 7px; }
+.catalog-card-title { justify-content: space-between; }
+.catalog-wallet-list { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.catalog-wallet-list li { justify-content: space-between; align-items: flex-start; padding-top: 8px; border-top: 1px solid var(--line); }
+.catalog-wallet-list li > div { align-items: flex-start; flex-direction: column; }
+.catalog-wallet-list li form { display: flex; align-items: center; gap: 5px; }
+.catalog-wallet-list li input { width: 145px; padding: 6px 8px; }
+.catalog-private-note { margin: 0; }
+.catalog-actions { justify-content: space-between; flex-wrap: wrap; }
+.catalog-delete-form { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.catalog-delete-form > b { font-size: 11px; }
+.catalog-coin-mark { color: var(--purple); font-size: 19px; }
+.danger-text { color: var(--red) !important; }
+.catalog-empty { margin: 0; }
+.catalog-workspace .text-button { display: inline-flex; align-items: center; gap: 5px; }
+@media (max-width: 1100px) {
+  .catalog-forms,
+  .catalog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 680px) {
+  .catalog-forms,
+  .catalog-grid { grid-template-columns: minmax(0, 1fr); }
+  .catalog-wallet-list li { flex-direction: column; }
+  .catalog-wallet-list li form { width: 100%; }
+  .catalog-wallet-list li input { flex: 1; width: auto; }
+}

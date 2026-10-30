@@ -17,10 +17,12 @@ import { hasValidBearer } from './security.js';
 import { registerTraderRoutes } from './routes/traders.js';
 import { registerWalletRoutes } from './routes/wallets.js';
 import { registerWatchlistRoutes } from './routes/watchlist.js';
+import { registerWatchlistCatalogRoutes } from './routes/watchlist-catalog.js';
 import { registerAlertRoutes } from './routes/alerts.js';
 import { registerSyncRoutes } from './routes/sync.js';
 import { registerDataRoutes } from './routes/data.js';
 import { registerGraphRoutes } from './routes/graph.js';
+import type { TokenMetadataResolver } from './providers/token-metadata.js';
 
 const prisma = new PrismaClient();
 const providerRequests = new Map<
@@ -30,15 +32,23 @@ const providerRequests = new Map<
 const RATE_WINDOW_MS = 60_000;
 const MAX_TRACKED_CLIENTS = 50_000;
 
-export async function createApiApp() {
+export async function createApiApp(
+  dependencies: {
+    prisma?: PrismaClient;
+    tokenMetadataResolver?: TokenMetadataResolver;
+  } = {},
+) {
+  const database = dependencies.prisma ?? prisma;
   if (
     (process.env.FOMO_API_KEY ||
       process.env.X_API_BEARER_TOKEN ||
-      process.env.BITQUERY_API_TOKEN) &&
+      process.env.BITQUERY_API_TOKEN ||
+      process.env.SOLANA_RPC_URL ||
+      process.env.ROBINHOOD_RPC_URL) &&
     !process.env.API_ACCESS_TOKEN
   ) {
     throw new Error(
-      'Set API_ACCESS_TOKEN before enabling metered provider credentials.',
+      'Set API_ACCESS_TOKEN before enabling provider credentials or RPC endpoints.',
     );
   }
   if (process.env.NODE_ENV === 'production' && !process.env.API_ACCESS_TOKEN) {
@@ -68,6 +78,8 @@ export async function createApiApp() {
         fomo: Boolean(process.env.FOMO_API_KEY),
         bitquery: Boolean(process.env.BITQUERY_API_TOKEN),
         xApi: Boolean(process.env.X_API_BEARER_TOKEN),
+        solanaRpc: Boolean(process.env.SOLANA_RPC_URL),
+        robinhoodRpc: Boolean(process.env.ROBINHOOD_RPC_URL),
       },
       'Provider credential status',
     );
@@ -208,7 +220,7 @@ export async function createApiApp() {
     service: 'api',
     timestamp: new Date().toISOString(),
   }));
-  registerAuthRoutes(app, prisma);
+  registerAuthRoutes(app, database);
   app.get('/api/v1/status', async () => ({
     service: 'Crypto Trader Intelligence',
     providers: {
@@ -244,12 +256,17 @@ export async function createApiApp() {
       x: providerStatus(Boolean(process.env.X_API_BEARER_TOKEN)),
     },
   }));
-  registerTraderRoutes(app, prisma);
-  registerWalletRoutes(app, prisma);
-  registerWatchlistRoutes(app, prisma);
-  registerAlertRoutes(app, prisma);
-  registerSyncRoutes(app, prisma);
-  registerDataRoutes(app, prisma);
-  registerGraphRoutes(app, prisma);
+  registerTraderRoutes(app, database);
+  registerWalletRoutes(app, database);
+  registerWatchlistRoutes(app, database);
+  registerWatchlistCatalogRoutes(
+    app,
+    database,
+    dependencies.tokenMetadataResolver,
+  );
+  registerAlertRoutes(app, database);
+  registerSyncRoutes(app, database);
+  registerDataRoutes(app, database);
+  registerGraphRoutes(app, database);
   return app;
 }

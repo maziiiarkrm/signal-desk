@@ -6,6 +6,11 @@
   "engines": {
     "node": ">=18.18.0"
   },
+  "pnpm": {
+    "overrides": {
+      "rpc-websockets": "9.2.0"
+    }
+  },
   "scripts": {
     "dev": "pnpm --parallel --filter @cti/web --filter @cti/api --filter @cti/worker dev",
     "build": "pnpm --recursive --if-present build",

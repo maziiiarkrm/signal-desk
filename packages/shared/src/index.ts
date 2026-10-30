@@ -21,6 +21,56 @@ export const walletAddressSchema = z
 
 export const walletChainSchema = z.enum(['solana', 'evm']);
 
+export const watchlistNetworkSchema = z.enum(['solana', 'robinhood']);
+export type WatchlistNetwork = z.infer<typeof watchlistNetworkSchema>;
+
+const BASE58_ALPHABET =
+  '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+
+function isSolanaPublicKey(value: string): boolean {
+  if (value.length < 32 || value.length > 44) return false;
+  let decoded = 0n;
+  for (const char of value) {
+    const digit = BASE58_ALPHABET.indexOf(char);
+    if (digit < 0) return false;
+    decoded = decoded * 58n + BigInt(digit);
+  }
+  let decodedBytes = 0;
+  while (decoded > 0n) {
+    decodedBytes += 1;
+    decoded >>= 8n;
+  }
+  const leadingZeroBytes = value.match(/^1+/)?.[0].length ?? 0;
+  return decodedBytes + leadingZeroBytes === 32;
+}
+
+export function normalizeWatchlistAddress(
+  network: WatchlistNetwork,
+  address: string,
+): string {
+  const value = address.trim();
+  if (network === 'solana') {
+    if (!isSolanaPublicKey(value))
+      throw new z.ZodError([
+        {
+          code: z.ZodIssueCode.custom,
+          path: ['address'],
+          message: 'Enter a valid 32-byte Solana address.',
+        },
+      ]);
+    return value;
+  }
+  if (!/^0x[a-fA-F0-9]{40}$/.test(value))
+    throw new z.ZodError([
+      {
+        code: z.ZodIssueCode.custom,
+        path: ['address'],
+        message: 'Enter a valid Robinhood Chain address.',
+      },
+    ]);
+  return value.toLowerCase();
+}
+
 export function normalizeWalletAddress(chain: string, address: string): string {
   const parsedChain = walletChainSchema.parse(chain.toLowerCase());
   const value = address.trim();
