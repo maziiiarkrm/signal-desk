@@ -1084,6 +1084,7 @@ See `.env.example` for the full list.
 | `API_ACCESS_TOKEN`  | Required when any provider key is set   | Random secret              |
 | `FOMO_API_KEY`      | Optional                                | Enables FOMO provider      |
 | `BITQUERY_API_TOKEN`| Optional                                | Enables Bitquery/Pump.fun  |
+| `HELIUS_API_KEY`    | Optional                                | Enables Solana parsed monitoring history |
 | `X_API_BEARER_TOKEN`| Optional                                | Enables X identity lookup  |
 | `SOLANA_RPC_URL`    | Optional                                | Server-side Solana token metadata lookup; unresolved coins remain saveable |
 | `ROBINHOOD_RPC_URL` | Optional                                | Server-side Robinhood Chain RPC for ERC-20 metadata; mainnet chain ID 4663 |
@@ -1103,6 +1104,12 @@ See `.env.example` for the full list.
 | `PUMPPORTAL_STREAM_ENABLED`| Optional                      |                                    |
 | `FOMO_STREAM_HANDLE`       | Optional                      | Override auto-detected handle      |
 | `PUMPPORTAL_API_KEY`       | Required for PumpPortal stream|                                    |
+| `HELIUS_API_KEY`           | If chain monitoring enabled   | Solana parsed events and RPC |
+| `SOLANA_RPC_URL`           | Optional                      | Overrides Helius RPC for account reads |
+| `ROBINHOOD_RPC_URL`        | Required in production for Robinhood monitoring | EVM RPC; chain ID 4663 |
+| `BITQUERY_API_TOKEN`       | Required for Robinhood swaps  | Also enables existing Bitquery integration |
+| `CHAIN_MONITORING_ENABLED` | Optional (`true`/`false`)     | Default false; target interval five minutes |
+| `CHAIN_MONITORING_INTERVAL_MS` | Optional                  | Default 300000; 60000 ms minimum |
 | `API_BASE_URL`             | Optional (default localhost)  |                                    |
 | `WORKER_PORT`              | Optional (default 4001)       |                                    |
 

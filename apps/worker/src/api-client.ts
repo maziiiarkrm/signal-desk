@@ -1,5 +1,35 @@
 import { z } from 'zod';
 
+const chainMonitoringResourcesSchema = z.object({
+  data: z.object({
+    wallets: z.array(
+      z.object({
+        userId: z.string().uuid(),
+        network: z.enum(['solana', 'robinhood']),
+        address: z.string(),
+        normalizedAddress: z.string(),
+      }),
+    ),
+    coins: z.array(
+      z.object({
+        userId: z.string().uuid(),
+        network: z.enum(['solana', 'robinhood']),
+        address: z.string(),
+        normalizedAddress: z.string(),
+        metadataSymbol: z.string().nullable().optional(),
+      }),
+    ),
+    syncStates: z.array(
+      z.object({
+        provider: z.string(),
+        resourceKey: z.string(),
+        cursor: z.string().nullable(),
+        lastSuccessfulSyncAt: z.string().nullable(),
+      }),
+    ),
+  }),
+});
+
 const apiBase = (
   process.env.API_INTERNAL_URL ?? 'http://localhost:4000'
 ).replace(/\/$/, '');
@@ -38,4 +68,23 @@ export async function internalFetch(path: string, init: RequestInit = {}) {
 export async function getWatchlist() {
   const response = await internalFetch('/internal/v1/watchlist');
   return watchlistResponseSchema.parse(await response.json()).data;
+}
+
+export async function getChainMonitoringResources() {
+  const response = await internalFetch(
+    '/internal/v1/watchlist/chain-monitoring',
+  );
+  return chainMonitoringResourcesSchema.parse(await response.json()).data;
+}
+
+export async function persistChainObservation(observation: unknown) {
+  const response = await internalFetch(
+    '/internal/v1/chain-monitoring/observations',
+    {
+      method: 'POST',
+      body: JSON.stringify(observation),
+      signal: AbortSignal.timeout(30_000),
+    },
+  );
+  return response.json();
 }

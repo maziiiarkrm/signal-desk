@@ -4,15 +4,22 @@ config();
 import { createWorkerApp } from './app.js';
 import { workerState } from './state.js';
 import { startSyncLoop } from './sync.js';
+import { startChainMonitoringLoop } from './chain-monitoring/sync.js';
 import { streamAlerts } from './streams/fomo-alerts.js';
 import { streamPumpfunTrades } from './streams/pumpfun.js';
-import { streamPumpPortal, disconnectPumpPortal } from './streams/pumpportal.js';
+import {
+  streamPumpPortal,
+  disconnectPumpPortal,
+} from './streams/pumpportal.js';
 
 const app = createWorkerApp(() => ({
   stream: workerState.streamStatus,
   pumpfun: workerState.pumpfunStreamStatus,
   pumpportal: workerState.pumpportalStreamStatus,
   sync: workerState.syncStatus,
+  chainMonitoring: workerState.chainMonitoringStatus,
+  solana: workerState.solanaMonitoringStatus,
+  robinhood: workerState.robinhoodMonitoringStatus,
 }));
 
 const port = Number(process.env.WORKER_PORT ?? 4001);
@@ -25,6 +32,8 @@ try {
       fomo: Boolean(process.env.FOMO_API_KEY),
       bitquery: Boolean(process.env.BITQUERY_API_TOKEN),
       pumpportal: Boolean(process.env.PUMPPORTAL_API_KEY),
+      helius: Boolean(process.env.HELIUS_API_KEY),
+      robinhoodRpc: Boolean(process.env.ROBINHOOD_RPC_URL),
     },
     'Provider credential status',
   );
@@ -37,9 +46,13 @@ try {
 }
 
 if (process.env.WORKER_SYNC_ENABLED === 'true') void startSyncLoop(app.log);
+if (process.env.CHAIN_MONITORING_ENABLED === 'true')
+  void startChainMonitoringLoop(app.log);
 if (process.env.FOMO_STREAM_ENABLED === 'true') void streamAlerts(app.log);
-if (process.env.PUMPFUN_STREAM_ENABLED === 'true') void streamPumpfunTrades(app.log);
-if (process.env.PUMPPORTAL_STREAM_ENABLED === 'true') void streamPumpPortal(app.log);
+if (process.env.PUMPFUN_STREAM_ENABLED === 'true')
+  void streamPumpfunTrades(app.log);
+if (process.env.PUMPPORTAL_STREAM_ENABLED === 'true')
+  void streamPumpPortal(app.log);
 
 async function shutdown() {
   workerState.stopped = true;

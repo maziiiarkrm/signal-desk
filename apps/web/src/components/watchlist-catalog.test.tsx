@@ -21,12 +21,14 @@ function jsonResponse(payload: unknown, status = 200) {
   });
 }
 
-function installFetch(catalog: unknown) {
+function installFetch(catalog: unknown, monitoring: unknown[] = []) {
   const fetchMock = vi.fn(
     async (input: URL | RequestInfo, init?: RequestInit) => {
       void init;
       const url = String(input);
       if (url === catalogUrl) return jsonResponse({ data: catalog });
+      if (url === '/backend/api/v1/watchlist/monitoring')
+        return jsonResponse({ data: monitoring });
       if (url === csrfUrl)
         return jsonResponse({ data: { csrfToken: 'csrf-test-token' } });
       return jsonResponse({ data: {} }, 201);
@@ -109,6 +111,40 @@ describe('WatchlistCatalog', () => {
     expect(await screen.findByText('Metadata unresolved')).toBeTruthy();
     expect(screen.getByText('Token metadata unavailable')).toBeTruthy();
     expect(screen.getByText('So111111…111112')).toBeTruthy();
+  });
+
+  it('shows provider status and the last successful check without implying live coverage', async () => {
+    installFetch(
+      {
+        people: [],
+        wallets: [],
+        coins: [],
+        legacyWallets: [],
+        existingEntries: [],
+      },
+      [
+        {
+          network: 'solana',
+          provider: 'helius',
+          status: 'degraded',
+          capabilities: { holdings: 'supported', trades: 'partial' },
+          walletCount: 1,
+          coinCount: 2,
+          lastSuccessfulSyncAt: '2026-10-30T11:59:00.000Z',
+        },
+      ],
+    );
+    render(<WatchlistCatalog />);
+
+    const monitoring = await screen.findByLabelText('Chain monitoring status');
+    expect(within(monitoring).getByText('degraded')).toBeTruthy();
+    expect(
+      within(monitoring).getByText('1 wallets · 2 coins · helius'),
+    ).toBeTruthy();
+    expect(
+      within(monitoring).getByText(/Holdings: supported · swaps: partial/),
+    ).toBeTruthy();
+    expect(within(monitoring).getByText(/Last successful check:/)).toBeTruthy();
   });
 
   it('requires explicit chain confirmation and a new label when converting a legacy wallet', async () => {

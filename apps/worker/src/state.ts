@@ -11,4 +11,10 @@ export const workerState = {
     process.env.PUMPPORTAL_STREAM_ENABLED === 'true' ? 'starting' : 'disabled',
   syncStatus:
     process.env.WORKER_SYNC_ENABLED === 'true' ? 'starting' : 'disabled',
+  chainMonitoringStatus:
+    process.env.CHAIN_MONITORING_ENABLED === 'true' ? 'starting' : 'disabled',
+  solanaMonitoringStatus:
+    process.env.CHAIN_MONITORING_ENABLED === 'true' ? 'starting' : 'disabled',
+  robinhoodMonitoringStatus:
+    process.env.CHAIN_MONITORING_ENABLED === 'true' ? 'starting' : 'disabled',
 };

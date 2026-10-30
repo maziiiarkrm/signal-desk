@@ -1,7 +1,15 @@
 import Fastify from 'fastify';
 
 export function createWorkerApp(
-  getStatus: () => { stream: string; sync: string; pumpfun?: string } = () => ({
+  getStatus: () => {
+    stream: string;
+    sync: string;
+    pumpfun?: string;
+    pumpportal?: string;
+    chainMonitoring?: string;
+    solana?: string;
+    robinhood?: string;
+  } = () => ({
     stream: 'idle',
     sync: 'idle',
   }),

@@ -245,6 +245,26 @@ model WatchedCoin {
   @@index([network, normalizedAddress])
 }
 
+model ChainHoldingSnapshot {
+  id                      String           @id @default(uuid()) @db.Uuid
+  network                 WatchlistNetwork
+  walletAddress           String           @db.VarChar(128)
+  normalizedWalletAddress String           @db.VarChar(128)
+  tokenAddress            String           @db.VarChar(128)
+  normalizedTokenAddress  String           @db.VarChar(128)
+  tokenSymbol             String?          @db.VarChar(64)
+  quantity                Decimal          @db.Decimal(38, 18)
+  provider                String           @db.VarChar(64)
+  observedAt              DateTime
+  sourceTimestamp         DateTime?
+  dataMode                String           @default("polled") @db.VarChar(16)
+  createdAt               DateTime         @default(now())
+
+  @@unique([network, normalizedWalletAddress, normalizedTokenAddress, observedAt])
+  @@index([network, normalizedWalletAddress, observedAt])
+  @@index([network, normalizedTokenAddress, observedAt])
+}
+
 model AlertPreference {
   id              String   @id @default(uuid()) @db.Uuid
   userId          String   @unique @db.Uuid
@@ -380,6 +400,10 @@ model ProviderSyncState {
   resourceKey          String    @db.VarChar(191)
   cursor               String?
   lastSuccessfulSyncAt DateTime?
+  lastAttemptAt        DateTime?
+  holdingsStatus       String?   @db.VarChar(24)
+  tradesStatus         String?   @db.VarChar(24)
+  lastErrorCode        String?   @db.VarChar(64)
   updatedAt            DateTime  @updatedAt
 
   @@unique([provider, resourceKey])

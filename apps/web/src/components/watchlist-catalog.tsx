@@ -46,6 +46,16 @@ type Catalog = {
   existingEntries: LegacyRecord[];
 };
 
+type MonitoringStatus = {
+  network: Network;
+  provider: string;
+  status: string;
+  capabilities: { holdings: string; trades: string };
+  walletCount: number;
+  coinCount: number;
+  lastSuccessfulSyncAt: string | null;
+};
+
 const emptyCatalog: Catalog = {
   people: [],
   wallets: [],
@@ -131,12 +141,20 @@ function NetworkSelect({
 
 export function WatchlistCatalog() {
   const [catalog, setCatalog] = useState<Catalog>(emptyCatalog);
+  const [monitoring, setMonitoring] = useState<MonitoringStatus[]>([]);
   const [state, setState] = useState<ApiState>('loading');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
   const loadCatalog = useCallback(async () => {
     setState('loading');
+    void fetch('/backend/api/v1/watchlist/monitoring')
+      .then(async (response) => {
+        if (!response.ok) return null;
+        return (await response.json()) as { data: MonitoringStatus[] };
+      })
+      .then((payload) => setMonitoring(payload?.data ?? []))
+      .catch(() => setMonitoring([]));
     try {
       const response = await fetch('/backend/api/v1/watchlist/catalog');
       if (!response.ok) throw new Error(await readError(response));
@@ -206,6 +224,7 @@ export function WatchlistCatalog() {
           {message}
         </p>
       )}
+      {state === 'ready' && <MonitoringSection statuses={monitoring} />}
       {state === 'loading' ? (
         <section className="panel" role="status">
           Loading your private watchlist…
@@ -467,6 +486,58 @@ export function WatchlistCatalog() {
         </>
       )}
     </div>
+  );
+}
+
+function MonitoringSection({ statuses }: { statuses: MonitoringStatus[] }) {
+  if (!statuses.length) return null;
+  return (
+    <section
+      className="panel catalog-monitoring"
+      aria-label="Chain monitoring status"
+    >
+      <div className="catalog-monitoring-heading">
+        <b>Scheduled chain checks</b>
+        <small>
+          Target interval: 5 minutes · availability depends on provider coverage
+        </small>
+      </div>
+      <div className="catalog-monitoring-grid">
+        {statuses.map((item) => (
+          <article key={item.network} className="catalog-monitoring-network">
+            <div className="catalog-card-title">
+              <b>{networkLabel(item.network)}</b>
+              <span className={`monitoring-status monitoring-${item.status}`}>
+                {item.status.replaceAll('-', ' ')}
+              </span>
+            </div>
+            <small>
+              {item.walletCount} wallets · {item.coinCount} coins ·{' '}
+              {item.provider}
+            </small>
+            <small>
+              Holdings: {item.capabilities.holdings} · swaps:{' '}
+              {item.capabilities.trades}
+            </small>
+            <small>
+              Last successful check:{' '}
+              {item.lastSuccessfulSyncAt
+                ? new Date(item.lastSuccessfulSyncAt).toLocaleString()
+                : 'not yet observed'}
+            </small>
+            {item.status === 'unconfigured' && (
+              <small>
+                Configure server-side{' '}
+                {item.network === 'solana'
+                  ? 'HELIUS_API_KEY'
+                  : 'BITQUERY_API_TOKEN and ROBINHOOD_RPC_URL'}
+                .
+              </small>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
   );
 }
 

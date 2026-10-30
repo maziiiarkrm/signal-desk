@@ -18,19 +18,21 @@ The system MUST periodically observe current holdings and new buy/sell activity 
 - THEN the system marks the affected network/data as delayed or degraded
 - AND displays the last successful observation time
 
-### Requirement: Person matching is network-aware
+### Requirement: Monitoring preserves network-aware holder identity
 
-The system MUST evaluate a person against a coin only through wallets attached to that person on the coin's network. Multiple matching wallets attached to one person MUST contribute at most one person match for that coin.
+The system MUST schedule a wallet only against saved coins on the same network and MUST persist observations per wallet address. Person-to-wallet assignments remain available to the downstream combo evaluator, which MUST count a person at most once per coin.
 
 #### Scenario: Person has wallets on different networks
 
 - WHEN evaluating a Solana coin for a person with Solana and Robinhood Chain wallets
 - THEN only the Solana wallet is queried for that coin
+- AND the Robinhood Chain wallet has no observation for that Solana coin
 
 #### Scenario: Multiple same-network wallets match
 
 - WHEN two of a person's Solana wallets hold the same Solana coin
-- THEN that person contributes one holder match for that coin
+- THEN both wallet observations remain address-scoped
+- AND downstream combo evaluation can count the person once rather than count two holders
 
 ### Requirement: Provider coverage and failures are explicit
 

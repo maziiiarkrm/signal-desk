@@ -18,6 +18,7 @@ import { registerTraderRoutes } from './routes/traders.js';
 import { registerWalletRoutes } from './routes/wallets.js';
 import { registerWatchlistRoutes } from './routes/watchlist.js';
 import { registerWatchlistCatalogRoutes } from './routes/watchlist-catalog.js';
+import { registerChainMonitoringRoutes } from './routes/chain-monitoring.js';
 import { registerAlertRoutes } from './routes/alerts.js';
 import { registerSyncRoutes } from './routes/sync.js';
 import { registerDataRoutes } from './routes/data.js';
@@ -43,6 +44,7 @@ export async function createApiApp(
     (process.env.FOMO_API_KEY ||
       process.env.X_API_BEARER_TOKEN ||
       process.env.BITQUERY_API_TOKEN ||
+      process.env.HELIUS_API_KEY ||
       process.env.SOLANA_RPC_URL ||
       process.env.ROBINHOOD_RPC_URL) &&
     !process.env.API_ACCESS_TOKEN
@@ -78,6 +80,7 @@ export async function createApiApp(
         fomo: Boolean(process.env.FOMO_API_KEY),
         bitquery: Boolean(process.env.BITQUERY_API_TOKEN),
         xApi: Boolean(process.env.X_API_BEARER_TOKEN),
+        helius: Boolean(process.env.HELIUS_API_KEY),
         solanaRpc: Boolean(process.env.SOLANA_RPC_URL),
         robinhoodRpc: Boolean(process.env.ROBINHOOD_RPC_URL),
       },
@@ -264,6 +267,7 @@ export async function createApiApp(
     database,
     dependencies.tokenMetadataResolver,
   );
+  registerChainMonitoringRoutes(app, database);
   registerAlertRoutes(app, database);
   registerSyncRoutes(app, database);
   registerDataRoutes(app, database);

@@ -3,6 +3,10 @@ export * from './pnl.js';
 
 export * from './providers.js';
 
+export * from './chain-monitoring.js';
+
+export * from './chain-monitoring.js';
+
 export const traderQuerySchema = z.object({
   search: z.string().trim().max(100).optional(),
   platform: z.enum(['fomo', 'pumpfun']).optional(),

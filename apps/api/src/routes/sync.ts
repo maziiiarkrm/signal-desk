@@ -6,16 +6,13 @@ import {
   getFomoDossier,
   getFomoTradePage,
 } from '../providers/fomo-client.js';
-import {
-  persistDossier,
-  persistFomoTrades,
-} from '../repositories/trader.js';
+import { persistDossier, persistFomoTrades } from '../repositories/trader.js';
 import { hasValidWorkerToken } from '../security.js';
 
 const syncRunSchema = z.object({
   id: z.string().uuid().optional(),
   provider: z.string().trim().min(1).max(64),
-  status: z.enum(['running', 'completed', 'failed']),
+  status: z.enum(['running', 'completed', 'failed', 'degraded']),
   cursor: z.string().max(512).nullable().optional(),
   recordsRead: z.number().int().nonnegative().optional(),
   recordsWritten: z.number().int().nonnegative().optional(),
@@ -26,10 +23,7 @@ const syncRunSchema = z.object({
     .optional(),
 });
 
-export function registerSyncRoutes(
-  app: FastifyInstance,
-  prisma: PrismaClient,
-) {
+export function registerSyncRoutes(app: FastifyInstance, prisma: PrismaClient) {
   app.post('/internal/v1/sync/fomo-profile', async (request, reply) => {
     if (!hasValidWorkerToken(request.headers['x-worker-token']))
       return reply.status(401).send({

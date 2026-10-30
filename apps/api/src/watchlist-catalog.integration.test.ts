@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
+import { Keypair } from '@solana/web3.js';
 import type { FastifyInstance } from 'fastify';
 import type { TokenMetadataResolver } from './providers/token-metadata.js';
 import { createApiApp } from './app.js';
@@ -16,14 +17,32 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
   const suffix = randomUUID().replaceAll('-', '').slice(0, 20);
   const solanaAddress = 'So11111111111111111111111111111111111111112';
   const evmAddress = `0x${suffix.padEnd(40, 'a').slice(0, 40)}`;
+  const monitoredWallet = Keypair.generate().publicKey.toBase58();
+  const previousWorkerToken = process.env.WORKER_INGEST_TOKEN;
 
   afterAll(async () => {
     await app?.close();
+    await db.trade.deleteMany({
+      where: { externalId: { startsWith: `solana:helius:${suffix}:` } },
+    });
+    await db.chainHoldingSnapshot.deleteMany({
+      where: { normalizedWalletAddress: monitoredWallet },
+    });
+    await db.providerSyncState.deleteMany({
+      where: { resourceKey: `solana:${monitoredWallet}` },
+    });
+    await db.wallet.deleteMany({
+      where: { chain: 'solana', normalizedAddress: monitoredWallet },
+    });
     await db.user.deleteMany({ where: { email: { in: [emailA, emailB] } } });
     await db.$disconnect();
+    if (previousWorkerToken === undefined)
+      delete process.env.WORKER_INGEST_TOKEN;
+    else process.env.WORKER_INGEST_TOKEN = previousWorkerToken;
   });
 
   it('enforces ownership, wallet/person label rules, legacy confirmation, and unresolved coin persistence', async () => {
+    process.env.WORKER_INGEST_TOKEN = `worker-${suffix}`;
     const metadataResolver = {
       resolve: async () => ({
         name: null,
@@ -91,7 +110,11 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
       method: 'POST',
       url: '/api/v1/watchlist/wallets',
       headers: headers(userA),
-      payload: { network: 'solana', address: solanaAddress, label: 'Duplicate' },
+      payload: {
+        network: 'solana',
+        address: solanaAddress,
+        label: 'Duplicate',
+      },
     });
     expect(duplicateWallet.statusCode).toBe(409);
 
@@ -190,6 +213,105 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
       payload: { network: 'robinhood', address: evmAddress },
     });
     expect(duplicateCoin.statusCode).toBe(409);
+
+    const solanaCoin = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/coins',
+      headers: headers(userA),
+      payload: { network: 'solana', address: solanaAddress },
+    });
+    expect(solanaCoin.statusCode).toBe(201);
+    const monitoringWalletEntry = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/wallets',
+      headers: headers(userA),
+      payload: {
+        network: 'solana',
+        address: monitoredWallet,
+        label: 'Monitoring integration wallet',
+      },
+    });
+    expect(monitoringWalletEntry.statusCode).toBe(201);
+
+    const observation = {
+      provider: 'helius',
+      network: 'solana',
+      walletAddress: monitoredWallet,
+      observedAt: '2026-10-30T12:00:00.000Z',
+      cursor: `signature-${suffix}`,
+      capabilities: { holdings: 'supported', trades: 'supported' },
+      holdings: [
+        {
+          tokenAddress: solanaAddress,
+          tokenSymbol: 'WSOL',
+          quantity: '1.25',
+        },
+      ],
+      trades: [
+        {
+          externalId: `helius:${suffix}:buy`,
+          providerTradeId: `helius:${suffix}:buy`,
+          transactionId: `signature-${suffix}`,
+          eventIndex: 0,
+          tokenAddress: solanaAddress,
+          tokenSymbol: 'WSOL',
+          side: 'buy',
+          amount: '1.25',
+          tradedAt: '2026-10-30T11:59:00.000Z',
+          sourceTimestamp: '2026-10-30T11:59:00.000Z',
+        },
+      ],
+    };
+    const workerHeaders = {
+      'x-worker-token': process.env.WORKER_INGEST_TOKEN!,
+    };
+    const ingest = () =>
+      app!.inject({
+        method: 'POST',
+        url: '/internal/v1/chain-monitoring/observations',
+        headers: workerHeaders,
+        payload: observation,
+      });
+    const firstIngest = await ingest();
+    expect(firstIngest.statusCode).toBe(200);
+    expect(firstIngest.json().data).toMatchObject({
+      tradesWritten: 1,
+      holdingsWritten: 1,
+    });
+    const replayIngest = await ingest();
+    expect(replayIngest.statusCode).toBe(200);
+    expect(replayIngest.json().data).toMatchObject({
+      tradesWritten: 0,
+      holdingsWritten: 0,
+    });
+    expect(
+      await db.trade.count({
+        where: { externalId: `solana:helius:${suffix}:buy` },
+      }),
+    ).toBe(1);
+    expect(
+      await db.chainHoldingSnapshot.count({
+        where: {
+          normalizedWalletAddress: monitoredWallet,
+          normalizedTokenAddress: solanaAddress,
+        },
+      }),
+    ).toBe(1);
+    expect(
+      await db.providerSyncState.findUnique({
+        where: {
+          provider_resourceKey: {
+            provider: 'helius',
+            resourceKey: `solana:${monitoringWallet}`,
+          },
+        },
+      }),
+    ).toMatchObject({
+      cursor: `signature-${suffix}`,
+      holdingsStatus: 'supported',
+      tradesStatus: 'supported',
+      lastErrorCode: null,
+    });
 
     const legacyWallet = await db.watchlistEntry.create({
       data: {

@@ -46,6 +46,26 @@ describe('API integration', () => {
     expect(response.json().error.code).toBe('UNAUTHENTICATED');
   });
 
+  it('protects per-network monitoring status', async () => {
+    app = await createApiApp();
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/v1/watchlist/monitoring',
+    });
+    expect(response.statusCode).toBe(401);
+    expect(response.json().error.code).toBe('UNAUTHENTICATED');
+  });
+
+  it('protects internal chain resource reads with the worker token', async () => {
+    app = await createApiApp();
+    const response = await app.inject({
+      method: 'GET',
+      url: '/internal/v1/watchlist/chain-monitoring',
+    });
+    expect(response.statusCode).toBe(401);
+    expect(response.json().error.code).toBe('UNAUTHORIZED');
+  });
+
   it('rejects cross-origin authentication posts before account work', async () => {
     app = await createApiApp();
     const response = await app.inject({
