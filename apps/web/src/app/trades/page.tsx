@@ -1,16 +1,5 @@
-import { ResearchWorkspace } from '@/components/research-workspace';
-export default async function TradesPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ trader?: string; wallet?: string }>;
-}) {
-  const query = await searchParams;
-  const identifier = query.trader ?? query.wallet;
-  return (
-    <ResearchWorkspace
-      section="trades"
-      identifier={identifier}
-      queryKind={query.trader ? 'trader' : query.wallet ? 'wallet' : undefined}
-    />
-  );
+import { redirect } from 'next/navigation';
+
+export default function TradesPage() {
+  redirect('/discover');
 }

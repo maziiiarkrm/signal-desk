@@ -1,4 +1,5 @@
-import { ResearchWorkspace } from '@/components/research-workspace';
+import { redirect } from 'next/navigation';
+
 export default function WalletsPage() {
-  return <ResearchWorkspace section="wallet" />;
+  redirect('/discover?mode=wallet');
 }

@@ -7,29 +7,27 @@ import {
   Activity,
   Bell,
   Compass,
-  Crosshair,
   LayoutDashboard,
-  List,
   Search,
   Settings,
   ShieldCheck,
   UserRound,
-  Wallet,
-  Zap,
 } from 'lucide-react';
 
 const navItems = [
   { href: '/',          icon: LayoutDashboard, label: 'Overview'       },
-  { href: '/discover',  icon: Compass,          label: 'Discover'       },
-  { href: '/trades',    icon: List,             label: 'Trade History'  },
+  { href: '/discover',  icon: Compass,          label: 'Lookup'         },
   { href: '/watchlist', icon: ShieldCheck,      label: 'Watchlist'      },
-  { href: '/wallets',   icon: Wallet,           label: 'Wallets'        },
-  { href: '/positions', icon: Crosshair,        label: 'Positions & PnL'},
-  { href: '/feed',      icon: Zap,              label: 'Live Feed',  badge: 'live' as const },
+  { href: '/leaderboard', icon: Activity,       label: 'Leaderboard'    },
+  { href: '/alerts',    icon: Bell,             label: 'Alerts'         },
 ];
 
 export default function AppSidebar() {
   const pathname = usePathname();
+  const isActive = (href: string) =>
+    pathname === href ||
+    (href === '/discover' &&
+      (pathname.startsWith('/wallets/') || pathname.startsWith('/traders/')));
 
   return (
     <header className="sidebar app-navigation">
@@ -41,16 +39,15 @@ export default function AppSidebar() {
       </Link>
 
       <nav className="sidebar-nav" aria-label="Main navigation">
-        {navItems.map(({ href, icon: Icon, label, badge }) => (
+        {navItems.map(({ href, icon: Icon, label }) => (
           <Link
             key={href}
             href={href}
-            aria-current={pathname === href ? 'page' : undefined}
-            className={`nav-item${pathname === href ? ' active' : ''}`}
+            aria-current={isActive(href) ? 'page' : undefined}
+            className={`nav-item${isActive(href) ? ' active' : ''}`}
           >
             <Icon size={17} />
             <span className="nav-item-label">{label}</span>
-            {badge === 'live' && <span className="nav-badge">●</span>}
           </Link>
         ))}
 
@@ -71,7 +68,7 @@ export default function AppSidebar() {
           <span>Search traders, wallets…</span>
           <kbd>⌘ K</kbd>
         </Link>
-        <Link href="/feed" className="icon-button" aria-label="Notifications and live feed">
+        <Link href="/alerts" className="icon-button" aria-label="Notifications and alerts">
           <Bell size={18} />
         </Link>
         <Link href="/settings" className="icon-button account-action" aria-label="Account and settings">

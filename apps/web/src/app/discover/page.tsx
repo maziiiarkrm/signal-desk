@@ -1,4 +1,10 @@
 import { ResearchWorkspace } from '@/components/research-workspace';
-export default function DiscoverPage() {
-  return <ResearchWorkspace section="discover" />;
+export default async function DiscoverPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ mode?: string }>;
+}) {
+  const query = await searchParams;
+  const initialLookupMode = query.mode === 'wallet' ? 'wallet' : 'trader';
+  return <ResearchWorkspace section="discover" initialLookupMode={initialLookupMode} />;
 }

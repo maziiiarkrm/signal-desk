@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
+import React from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   Activity,
   Bell,
@@ -10,18 +11,16 @@ import {
   Search,
   ShieldCheck,
   Wallet,
-  Zap,
 } from 'lucide-react';
 import { ProviderStatus } from './provider-status';
 import { WatchlistCatalog } from './watchlist-catalog';
+import { AlertsInbox } from './alerts-inbox';
 
 type Section =
   | 'discover'
   | 'trader'
   | 'wallet'
-  | 'trades'
-  | 'positions'
-  | 'feed'
+  | 'alerts'
   | 'watchlist'
   | 'leaderboard'
   | 'settings';
@@ -30,11 +29,11 @@ const sections: Record<
   { title: string; subtitle: string; description: string; placeholder: string }
 > = {
   discover: {
-    title: 'Discover traders',
-    subtitle: 'Find public trader profiles',
+    title: 'Lookup',
+    subtitle: 'Find traders and wallets',
     description:
-      'Search publicly available trader profiles and link them with verified wallet activity.',
-    placeholder: 'Search by X handle or wallet address',
+      'Search public trader profiles or inspect an on-chain wallet.',
+    placeholder: 'Search by X handle',
   },
   trader: {
     title: 'Trader profile',
@@ -50,26 +49,12 @@ const sections: Record<
       'Inspect public wallet activity, positions, and linked trader identities.',
     placeholder: 'Paste a public wallet address',
   },
-  trades: {
-    title: 'Trade history',
-    subtitle: 'Verified activity',
+  alerts: {
+    title: 'Alerts',
+    subtitle: 'Your notifications',
     description:
-      'Review timestamped trades reported by connected public data providers.',
-    placeholder: 'Filter by token, wallet, or trader',
-  },
-  positions: {
-    title: 'Positions & PnL',
-    subtitle: 'Portfolio analytics',
-    description:
-      'Compare open positions and realized performance from provider-sourced records.',
-    placeholder: 'Filter positions by token or wallet',
-  },
-  feed: {
-    title: 'Live feed',
-    subtitle: 'Live public activity',
-    description:
-      'Follow new trades as configured provider streams report them.',
-    placeholder: 'Filter live activity',
+      'Review alerts generated for your account and mark them as read.',
+    placeholder: '',
   },
   watchlist: {
     title: 'Watchlist',
@@ -97,17 +82,20 @@ const sections: Record<
 export function ResearchWorkspace({
   section,
   identifier,
-  queryKind,
   walletChain,
+  initialLookupMode,
 }: {
   section: Section;
   identifier?: string;
-  queryKind?: 'trader' | 'wallet';
   walletChain?: 'svm' | 'evm';
+  initialLookupMode?: 'trader' | 'wallet';
 }) {
   const router = useRouter();
   const [search, setSearch] = useState(identifier ?? '');
   const [searchError, setSearchError] = useState('');
+  const [lookupMode, setLookupMode] = useState<'trader' | 'wallet'>(
+    initialLookupMode ?? 'trader',
+  );
   const [selectedProvider, setSelectedProvider] = useState<'fomo' | 'pumpfun'>('fomo');
   const [selectedWalletChain, setSelectedWalletChain] = useState<'svm' | 'evm'>(
     walletChain ?? (identifier?.startsWith('0x') ? 'evm' : 'svm'),
@@ -122,38 +110,17 @@ export function ResearchWorkspace({
     payload?: unknown;
     error?: string;
   }>({ status: 'idle' });
+  const searchController = useRef<AbortController | null>(null);
   const details = sections[section];
-  const isSearchView = [
-    'discover',
-    'trader',
-    'wallet',
-    'trades',
-    'positions',
-  ].includes(section);
+  const isSearchView = ['discover', 'trader', 'wallet'].includes(section);
   const endpoint =
     section === 'trader' && identifier
       ? `/backend/api/v1/traders/${encodeURIComponent(identifier)}`
       : section === 'wallet' && identifier
         ? `/backend/api/v1/wallets/${encodeURIComponent(identifier)}`
-        : section === 'feed'
-          ? '/backend/api/v1/alerts'
-          : section === 'leaderboard'
-            ? '/backend/api/v1/leaderboard'
-            : section === 'watchlist'
-              ? null
-              : section === 'trades' && identifier && queryKind === 'trader'
-                ? `/backend/api/v1/traders/${encodeURIComponent(identifier)}/trades`
-                : section === 'trades' && identifier && queryKind === 'wallet'
-                  ? `/backend/api/v1/pumpfun/wallets/${encodeURIComponent(identifier)}/trades`
-                  : section === 'positions' &&
-                      identifier &&
-                      queryKind === 'trader'
-                    ? `/backend/api/v1/traders/${encodeURIComponent(identifier)}/positions`
-                    : section === 'positions' &&
-                        identifier &&
-                        queryKind === 'wallet'
-                      ? `/backend/api/v1/wallets/${encodeURIComponent(identifier)}/positions`
-                      : null;
+        : section === 'leaderboard'
+          ? '/backend/api/v1/leaderboard'
+          : null;
   useEffect(() => {
     if (!endpoint) {
       setResource({ status: 'idle' });
@@ -185,22 +152,33 @@ export function ResearchWorkspace({
       });
     return () => controller.abort();
   }, [endpoint]);
+  useEffect(() => () => searchController.current?.abort(), []);
   function submitSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const value = search.trim().replace(/^@/, '');
     if (!value) {
-      setSearchError('Enter a public X handle or wallet address.');
+      setSearchError(
+        lookupMode === 'wallet'
+          ? 'Enter a wallet address.'
+          : 'Enter a trader search term.',
+      );
       return;
     }
-    if (
-      section === 'discover' &&
-      !/^[1-9A-HJ-NP-Za-km-z]{32,64}$/.test(value)
-    ) {
+    if (section === 'discover' && lookupMode === 'trader') {
+      if (value.length > 100) {
+        setSearchError('Search terms must be 100 characters or fewer.');
+        return;
+      }
+      setSearchError('');
+      searchController.current?.abort();
+      const controller = new AbortController();
+      searchController.current = controller;
       setSearchResults({ status: 'loading' });
       fetch('/backend/api/v1/traders/search', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ query: value, platform: selectedProvider }),
+        signal: controller.signal,
       })
         .then(async (response) => {
           const payload: unknown = await response.json();
@@ -214,35 +192,41 @@ export function ResearchWorkspace({
             );
           return payload;
         })
-        .then((payload) => setSearchResults({ status: 'ready', payload }))
-        .catch((error: unknown) =>
-          setSearchResults({
-            status: 'error',
-            error: error instanceof Error ? error.message : 'Search failed',
-          }),
-        );
+        .then((payload) => {
+          if (!controller.signal.aborted) setSearchResults({ status: 'ready', payload });
+        })
+        .catch((error: unknown) => {
+          if (!controller.signal.aborted) {
+            setSearchResults({
+              status: 'error',
+              error: error instanceof Error ? error.message : 'Search failed',
+            });
+          }
+        });
       return;
     }
-    const isBase58 = /^[1-9A-HJ-NP-Za-km-z]{32,64}$/.test(value);
+    const isBase58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value);
     const isEvmAddr = /^0x[0-9a-fA-F]{40}$/.test(value);
-    if (section === 'wallet') {
+    if (section === 'discover' && lookupMode === 'wallet') {
       if (selectedWalletChain === 'evm') {
-        if (!isEvmAddr) { setSearchError('Enter a valid EVM address (0x…).'); return; }
+        if (!isEvmAddr) { setSearchError('Enter a valid Robinhood Chain address (0x…).'); return; }
       } else {
         if (!isBase58) { setSearchError('Enter a valid Solana (base58) wallet address.'); return; }
       }
+      setSearchError('');
       router.push(`/wallets/${encodeURIComponent(value)}?chain=${selectedWalletChain}`);
       return;
     }
-    if (
-      (section === 'discover' && isBase58) ||
-      (['trades', 'positions'].includes(section) && isBase58)
-    ) {
-      if (section === 'trades')
-        router.push(`/trades?wallet=${encodeURIComponent(value)}`);
-      else if (section === 'positions')
-        router.push(`/positions?wallet=${encodeURIComponent(value)}`);
-      else router.push(`/wallets/${encodeURIComponent(value)}`);
+    if (section === 'wallet') {
+      if (selectedWalletChain === 'evm' && !isEvmAddr) {
+        setSearchError('Enter a valid Robinhood Chain address (0x…).');
+        return;
+      }
+      if (selectedWalletChain === 'svm' && !isBase58) {
+        setSearchError('Enter a valid Solana (base58) wallet address.');
+        return;
+      }
+      router.push(`/wallets/${encodeURIComponent(value)}?chain=${selectedWalletChain}`);
       return;
     }
     if (!/^[A-Za-z0-9_]{1,15}$/.test(value)) {
@@ -251,11 +235,7 @@ export function ResearchWorkspace({
       );
       return;
     }
-    if (section === 'trades')
-      router.push(`/trades?trader=${encodeURIComponent(value)}`);
-    else if (section === 'positions')
-      router.push(`/positions?trader=${encodeURIComponent(value)}`);
-    else router.push(`/traders/${encodeURIComponent(value)}`);
+    router.push(`/traders/${encodeURIComponent(value)}`);
   }
   return (
     <section className="main-area">
@@ -266,7 +246,7 @@ export function ResearchWorkspace({
           <b>{details.title}</b>
         </div>
         <div className="top-actions">
-          <Link className="icon-button" href="/feed" aria-label="Live feed">
+          <Link className="icon-button" href="/alerts" aria-label="Alerts">
             <Bell size={17} />
           </Link>
           <div className="top-avatar">R</div>
@@ -277,7 +257,7 @@ export function ResearchWorkspace({
             <div>
               <div className="eyebrow">
                 <span className={section === 'discover' ? 'green-dot pulse-dot' : 'green-dot'} />
-                {section === 'discover' ? 'FIND PUBLIC TRADERS' : details.subtitle.toUpperCase()}
+                {section === 'discover' ? 'TRADER AND WALLET LOOKUP' : details.subtitle.toUpperCase()}
               </div>
               <h1>{details.title}</h1>
               <p>{details.description}</p>
@@ -290,49 +270,138 @@ export function ResearchWorkspace({
               {isSearchView && (
                 section === 'discover' ? (
                   <div className="discover-search-card panel">
-                    <div className="provider-tabs">
+                    <div
+                      className="provider-tabs lookup-mode-tabs"
+                      role="group"
+                      aria-label="Search by"
+                    >
                       <button
                         type="button"
-                        className={`provider-tab${selectedProvider === 'fomo' ? ' active' : ''}`}
+                        className={`provider-tab${lookupMode === 'trader' ? ' active' : ''}`}
+                        aria-pressed={lookupMode === 'trader'}
                         onClick={() => {
-                          setSelectedProvider('fomo');
-                          setSearchResults({ status: 'idle' });
+                          searchController.current?.abort();
+                          setLookupMode('trader');
+                          setSearch('');
                           setSearchError('');
+                          setSearchResults({ status: 'idle' });
                         }}
                       >
-                        <img src="/fomo-logo.png" alt="FOMO" className="provider-tab-logo" />
-                        FOMO
+                        Trader profile
                       </button>
                       <button
                         type="button"
-                        className={`provider-tab${selectedProvider === 'pumpfun' ? ' active' : ''}`}
+                        className={`provider-tab${lookupMode === 'wallet' ? ' active' : ''}`}
+                        aria-pressed={lookupMode === 'wallet'}
                         onClick={() => {
-                          setSelectedProvider('pumpfun');
-                          setSearchResults({ status: 'idle' });
+                          searchController.current?.abort();
+                          setLookupMode('wallet');
+                          setSearch('');
                           setSearchError('');
+                          setSearchResults({ status: 'idle' });
                         }}
                       >
-                        <img src="/pumpfun-logo.png" alt="Pump.fun" className="provider-tab-logo" />
-                        Pump.fun
+                        Wallet address
                       </button>
                     </div>
-                    <form className="discover-search-form" onSubmit={submitSearch}>
-                      <Search size={16} />
-                      <input
-                        aria-label={selectedProvider === 'fomo' ? 'Search FOMO username' : 'Search Pump.fun username'}
-                        placeholder={selectedProvider === 'fomo' ? 'Search FOMO username…' : 'Search Pump.fun username…'}
-                        value={search}
-                        onChange={(event) => {
-                          setSearch(event.target.value);
-                          setSearchError('');
-                        }}
-                      />
-                      <button type="submit">Search</button>
-                    </form>
-                    {searchError && (
-                      <p className="input-error discover-search-error" role="alert">
-                        {searchError}
-                      </p>
+                    {lookupMode === 'trader' ? (
+                      <>
+                        <div className="provider-tabs">
+                          <button
+                            type="button"
+                            className={`provider-tab${selectedProvider === 'fomo' ? ' active' : ''}`}
+                            onClick={() => {
+                              searchController.current?.abort();
+                              setSelectedProvider('fomo');
+                              setSearchResults({ status: 'idle' });
+                              setSearchError('');
+                            }}
+                          >
+                            <img src="/fomo-logo.png" alt="" className="provider-tab-logo" />
+                            FOMO
+                          </button>
+                          <button
+                            type="button"
+                            className={`provider-tab${selectedProvider === 'pumpfun' ? ' active' : ''}`}
+                            onClick={() => {
+                              searchController.current?.abort();
+                              setSelectedProvider('pumpfun');
+                              setSearchResults({ status: 'idle' });
+                              setSearchError('');
+                            }}
+                          >
+                            <img src="/pumpfun-logo.png" alt="" className="provider-tab-logo" />
+                            Pump.fun
+                          </button>
+                        </div>
+                        <form className="discover-search-form" onSubmit={submitSearch}>
+                          <Search size={16} />
+                          <input
+                            aria-label={selectedProvider === 'fomo' ? 'Search FOMO trader handle' : 'Search Pump.fun trader handle'}
+                            placeholder={selectedProvider === 'fomo' ? 'Search FOMO trader handle…' : 'Search Pump.fun trader handle…'}
+                            value={search}
+                            onChange={(event) => {
+                              setSearch(event.target.value);
+                              setSearchError('');
+                            }}
+                          />
+                          <button type="submit">Search</button>
+                        </form>
+                        {searchError && (
+                          <p className="input-error discover-search-error" role="alert">
+                            {searchError}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div className="provider-tabs">
+                          <button
+                            type="button"
+                            className={`provider-tab${selectedWalletChain === 'svm' ? ' active' : ''}`}
+                            aria-pressed={selectedWalletChain === 'svm'}
+                            onClick={() => {
+                              setSelectedWalletChain('svm');
+                              setSearch('');
+                              setSearchError('');
+                            }}
+                          >
+                            <SolLogo size={18} />
+                            Solana
+                          </button>
+                          <button
+                            type="button"
+                            className={`provider-tab${selectedWalletChain === 'evm' ? ' active' : ''}`}
+                            aria-pressed={selectedWalletChain === 'evm'}
+                            onClick={() => {
+                              setSelectedWalletChain('evm');
+                              setSearch('');
+                              setSearchError('');
+                            }}
+                          >
+                            <EthLogo size={18} />
+                            Robinhood Chain
+                          </button>
+                        </div>
+                        <form className="discover-search-form" onSubmit={submitSearch}>
+                          <Search size={16} />
+                          <input
+                            aria-label={selectedWalletChain === 'svm' ? 'Paste Solana wallet address' : 'Paste Robinhood Chain wallet address'}
+                            placeholder={selectedWalletChain === 'svm' ? 'Paste Solana wallet address…' : 'Paste Robinhood Chain address (0x…)'}
+                            value={search}
+                            onChange={(event) => {
+                              setSearch(event.target.value);
+                              setSearchError('');
+                            }}
+                          />
+                          <button type="submit">Look up</button>
+                        </form>
+                        {searchError && (
+                          <p className="input-error discover-search-error" role="alert">
+                            {searchError}
+                          </p>
+                        )}
+                      </>
                     )}
                   </div>
                 ) : section === 'wallet' ? (
@@ -352,14 +421,14 @@ export function ResearchWorkspace({
                         onClick={() => { setSelectedWalletChain('evm'); setSearch(''); setSearchError(''); }}
                       >
                         <EthLogo size={18} />
-                        EVM · Ethereum
+                        EVM · Robinhood Chain
                       </button>
                     </div>
                     <form className="discover-search-form" onSubmit={submitSearch}>
                       <Search size={16} />
                       <input
-                        aria-label={selectedWalletChain === 'svm' ? 'Paste Solana wallet address' : 'Paste EVM wallet address'}
-                        placeholder={selectedWalletChain === 'svm' ? 'Paste Solana wallet address…' : 'Paste EVM address (0x…)'}
+                        aria-label={selectedWalletChain === 'svm' ? 'Paste Solana wallet address' : 'Paste Robinhood Chain wallet address'}
+                        placeholder={selectedWalletChain === 'svm' ? 'Paste Solana wallet address…' : 'Paste Robinhood Chain address (0x…)'}
                         value={search}
                         onChange={(event) => { setSearch(event.target.value); setSearchError(''); }}
                       />
@@ -405,46 +474,38 @@ export function ResearchWorkspace({
               )}
               {section === 'watchlist' ? (
                 <WatchlistCatalog />
-              ) : section === 'discover' && searchResults.status !== 'idle' ? (
+              ) : section === 'alerts' ? (
+                <AlertsInbox />
+              ) : section === 'discover' && lookupMode === 'trader' && searchResults.status !== 'idle' ? (
                 <ProviderDataState
                   state={searchResults}
                   title="Trader search results"
                 />
-              ) : endpoint ? (
-                <ProviderDataState state={resource} title={details.title} />
-              ) : (
-                <section className="panel research-empty">
-                  <div className="empty-mark">
-                    {section === 'wallet' ? (
-                      <Wallet size={20} />
-                    ) : section === 'feed' ? (
-                      <Zap size={20} />
-                    ) : (
-                      <Activity size={20} />
-                    )}
-                  </div>
-                  <h2>
-                    {section === 'feed'
-                      ? 'No live provider stream connected'
-                      : 'No provider data available'}
-                  </h2>
-                  <p>
-                    {section === 'feed'
-                      ? 'Live alerts will appear after a public provider stream is configured.'
-                      : 'Connect a public data provider in Settings. This view will show verified records only.'}
-                  </p>
-                  <Link href="/settings">
-                    Review provider setup <ExternalLink size={13} />
-                  </Link>
+              ) : section === 'discover' ? null : (
+                endpoint ? (
+                  <ProviderDataState state={resource} title={details.title} />
+                ) : (
+                  <section className="panel research-empty">
+                    <div className="empty-mark">
+                      {section === 'wallet' ? <Wallet size={20} /> : <Activity size={20} />}
+                    </div>
+                    <h2>No provider data available</h2>
+                    <p>Connect a public data provider in Settings. This view will show verified records only.</p>
+                    <Link href="/settings">
+                      Review provider setup <ExternalLink size={13} />
+                    </Link>
+                  </section>
+                )
+              )}
+              {section !== 'alerts' && (
+                <section className="panel provenance">
+                  <b>Data integrity</b>
+                  <span>
+                    Empty state · no sample activity or estimated performance is
+                    shown.
+                  </span>
                 </section>
               )}
-              <section className="panel provenance">
-                <b>Data integrity</b>
-                <span>
-                  Empty state · no sample activity or estimated performance is
-                  shown.
-                </span>
-              </section>
             </>
           )}
           <footer>
@@ -781,7 +842,7 @@ function ProviderDataState({
           {(
             [
               ['Solana wallet', wallets.solana],
-              ['EVM wallet', wallets.evm],
+              ['Robinhood Chain wallet', wallets.evm],
             ] as const
           ).map(([label, address]) => (
             <article className="panel wallet-card" key={String(label)}>
@@ -1026,7 +1087,7 @@ function SaveResearchButton({
           onClick={() => setChain('evm')}
         >
           <EthLogo size={18} />
-          EVM · Ethereum
+          EVM · Robinhood Chain
         </button>
       </div>
       <input

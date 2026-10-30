@@ -15,16 +15,14 @@ describe('AppSidebar visual shell navigation', () => {
     pathname.value = '/watchlist';
   });
 
-  it('preserves all existing sections and route destinations', () => {
+  it('shows the retained destinations and the requested Lookup and Alerts tabs', () => {
     render(<AppSidebar />);
     const expectedLinks: Array<[string, string]> = [
       ['Overview', '/'],
-      ['Discover', '/discover'],
-      ['Trade History', '/trades'],
+      ['Lookup', '/discover'],
       ['Watchlist', '/watchlist'],
-      ['Wallets', '/wallets'],
-      ['Positions & PnL', '/positions'],
-      ['Live Feed', '/feed'],
+      ['Leaderboard', '/leaderboard'],
+      ['Alerts', '/alerts'],
       ['Settings', '/settings'],
     ];
 
@@ -47,13 +45,19 @@ describe('AppSidebar visual shell navigation', () => {
     ).toBe('/discover');
     expect(
       screen
-        .getByRole('link', { name: 'Notifications and live feed' })
+        .getByRole('link', { name: 'Notifications and alerts' })
         .getAttribute('href'),
-    ).toBe('/feed');
+    ).toBe('/alerts');
     expect(
       screen
         .getByRole('link', { name: 'Account and settings' })
         .getAttribute('href'),
     ).toBe('/settings');
+  });
+
+  it('keeps Lookup active on trader and wallet detail routes', () => {
+    pathname.value = '/wallets/0x123';
+    render(<AppSidebar />);
+    expect(screen.getByRole('link', { name: 'Lookup' }).getAttribute('aria-current')).toBe('page');
   });
 });

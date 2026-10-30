@@ -43,7 +43,7 @@ export default function Home() {
               <span>Search traders, wallets…</span>
               <kbd>⌘ K</kbd>
             </div>
-            <Link className="icon-button" href="/feed" aria-label="Live feed">
+            <Link className="icon-button" href="/alerts" aria-label="Alerts">
               <Bell size={17} />
               <i>2</i>
             </Link>
@@ -114,8 +114,8 @@ export default function Home() {
                   </h2>
                   <p>Verified trades across your watchlist</p>
                 </div>
-                <Link className="subtle-button" href="/trades">
-                  View history <ArrowDownRight size={14} />
+                <Link className="subtle-button" href="/alerts">
+                  View alerts <ArrowDownRight size={14} />
                 </Link>
               </div>
               <div className="chart-empty">

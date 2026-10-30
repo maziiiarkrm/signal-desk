@@ -1,4 +1,5 @@
-import { ResearchWorkspace } from '@/components/research-workspace';
+import { redirect } from 'next/navigation';
+
 export default function FeedPage() {
-  return <ResearchWorkspace section="feed" />;
+  redirect('/alerts');
 }
