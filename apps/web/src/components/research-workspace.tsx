@@ -300,7 +300,6 @@ export function ResearchWorkspace({
                           setSearchError('');
                         }}
                       >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src="/fomo-logo.png" alt="FOMO" className="provider-tab-logo" />
                         FOMO
                       </button>
@@ -313,7 +312,6 @@ export function ResearchWorkspace({
                           setSearchError('');
                         }}
                       >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src="/pumpfun-logo.png" alt="Pump.fun" className="provider-tab-logo" />
                         Pump.fun
                       </button>
@@ -913,7 +911,6 @@ function ProviderRecord({ row, index = 0 }: { row: Record<string, unknown>; inde
     <article className="panel provider-record" style={{ '--idx': index } as CSSProperties}>
       <div className="provider-record-avatar">
         {typeof row.avatarUrl === 'string' ? (
-          // eslint-disable-next-line @next/next/no-img-element
           <img src={row.avatarUrl} alt="" width={32} height={32} />
         ) : (
           <Activity size={16} />

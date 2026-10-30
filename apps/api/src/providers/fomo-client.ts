@@ -60,8 +60,7 @@ function retryAfterMilliseconds(value: string | null) {
   return Number.isFinite(at) ? Math.max(0, at - Date.now()) : undefined;
 }
 
-// fomoapi.io returns flat JSON objects (no { data, meta } envelope).
-// This shim wraps the raw body as `data` and hoists top-level capturedAt / nextCursor into `meta`.
+// Support both flat provider bodies and the standard { data, meta } envelope.
 export async function fomoGetEnvelope(path: string) {
   const key = process.env.FOMO_API_KEY;
   if (!key) throw new ProviderError('FOMO_API_KEY is not configured.', 503);
@@ -111,15 +110,26 @@ export async function fomoGetEnvelope(path: string) {
           false,
         );
       const raw = body as Record<string, unknown>;
+      const envelopeData = raw.data;
+      const data =
+        typeof envelopeData === 'object' && envelopeData !== null
+          ? (envelopeData as Record<string, unknown>)
+          : raw;
+      const envelopeMeta =
+        typeof raw.meta === 'object' && raw.meta !== null && !Array.isArray(raw.meta)
+          ? (raw.meta as Record<string, unknown>)
+          : raw;
       return {
-        data: raw,
+        data,
         meta: {
           capturedAt:
-            typeof raw.capturedAt === 'string' ? raw.capturedAt : undefined,
+            typeof envelopeMeta.capturedAt === 'string'
+              ? envelopeMeta.capturedAt
+              : undefined,
           nextCursor:
-            typeof raw.nextCursor === 'string'
-              ? raw.nextCursor
-              : raw.nextCursor === null
+            typeof envelopeMeta.nextCursor === 'string'
+              ? envelopeMeta.nextCursor
+              : envelopeMeta.nextCursor === null
                 ? null
                 : undefined,
         },
@@ -150,17 +160,23 @@ export async function searchFomoTraders(query: string) {
   const params = new URLSearchParams({ q: query, type: 'traders' });
   const data = await fomoGet(`/v2/search?${params}`);
   const result = z
-    .object({ results: z.array(z.unknown()) })
+    .object({
+      results: z.array(z.unknown()).optional(),
+      traders: z.array(z.unknown()).optional(),
+    })
     .passthrough()
     .safeParse(data);
-  if (!result.success)
+  const rows = result.success
+    ? (result.data.results ?? result.data.traders)
+    : undefined;
+  if (!rows)
     throw new ProviderError(
       'FOMO search response did not match the expected schema.',
       502,
       undefined,
       false,
     );
-  return result.data.results.flatMap((r) => {
+  return rows.flatMap((r) => {
     if (typeof r !== 'object' || r === null) return [];
     const parsed = traderSummarySchema.safeParse(
       normalizeTraderFields(r as Record<string, unknown>),
@@ -193,13 +209,24 @@ export async function getFomoDossier(handle: string) {
     fomoGetEnvelope(`/v2/users/${encodeURIComponent(handle)}`),
     fomoGetEnvelope(`/v2/users/${encodeURIComponent(handle)}/balances`),
   ]);
+  const profileData = profileEnvelope.data;
+  const balancesData = balancesEnvelope.data;
+  const profileRecord =
+    typeof profileData.profile === 'object' && profileData.profile !== null
+      ? (profileData.profile as Record<string, unknown>)
+      : profileData;
   const parsed = dossierSchema.safeParse({
     handle,
-    profile: normalizeTraderFields(profileEnvelope.data),
-    balances: balancesEnvelope.data,
-    positions: null,
-    partial: false,
-    sources: [],
+    profile: normalizeTraderFields(profileRecord),
+    balances:
+      typeof balancesData.balances === 'object' && balancesData.balances !== null
+        ? balancesData.balances
+        : balancesData,
+    positions: Array.isArray(profileData.positions)
+      ? profileData.positions
+      : null,
+    partial: typeof profileData.partial === 'boolean' ? profileData.partial : false,
+    sources: Array.isArray(profileData.sources) ? profileData.sources : [],
   });
   if (!parsed.success)
     throw new ProviderError(
@@ -240,11 +267,14 @@ export async function getFomoTradePage(
   const params = new URLSearchParams({ limit: String(limit) });
   if (cursor) params.set('cursor', cursor);
   const envelope = await fomoGetEnvelope(
-    `/v2/users/${encodeURIComponent(handle)}/swaps?${params}`,
+    `/v2/users/${encodeURIComponent(handle)}/positions?${params}`,
   );
-  // fomoapi.io swaps endpoint returns { swaps: [...] } or { trades: [...] }
+  // The positions endpoint may return a bare trade list or a named list field.
+  const responseData = envelope.data as unknown;
   const rows = z.array(z.unknown()).safeParse(
-    envelope.data.swaps ?? envelope.data.trades ?? [],
+    Array.isArray(responseData)
+      ? responseData
+      : envelope.data.swaps ?? envelope.data.trades ?? [],
   );
   if (!rows.success)
     throw new ProviderError(
@@ -271,7 +301,16 @@ export async function getFomoWalletTradePage(
     `/v2/wallets/owner/${encodeURIComponent(address)}`,
   );
   // fomoapi.io returns handle at the top level, not nested in user.handle
-  const handle = typeof resolveData.handle === 'string' ? resolveData.handle : null;
+  const nestedUser =
+    typeof resolveData.user === 'object' && resolveData.user !== null
+      ? (resolveData.user as Record<string, unknown>)
+      : null;
+  const handle =
+    typeof resolveData.handle === 'string'
+      ? resolveData.handle
+      : typeof nestedUser?.handle === 'string'
+        ? nestedUser.handle
+        : null;
 
   if (!handle) {
     return { address, handle: null, rows: [], nextCursor: null, sourceTimestamp: null };
@@ -282,8 +321,11 @@ export async function getFomoWalletTradePage(
   const envelope = await fomoGetEnvelope(
     `/v2/users/${encodeURIComponent(handle)}/swaps?${params}`,
   );
+  const responseData = envelope.data as unknown;
   const rows = z.array(z.unknown()).safeParse(
-    envelope.data.swaps ?? envelope.data.trades ?? [],
+    Array.isArray(responseData)
+      ? responseData
+      : envelope.data.swaps ?? envelope.data.trades ?? [],
   );
   if (!rows.success)
     throw new ProviderError(

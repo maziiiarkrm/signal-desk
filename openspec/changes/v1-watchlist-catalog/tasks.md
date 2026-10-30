@@ -20,22 +20,20 @@
 - [x] 3.3 Add saved-coin form (network + address) and show provider name/symbol, alias, and unresolved/error states distinctly.
 - [x] 3.4 Preserve the distinction between private user groupings and evidence-backed trader identities in all copy and UI.
 - [x] 3.5 Add frontend tests for chain selection, legacy confirmation, and unresolved metadata display.
-- [ ] 3.6 Run migration, API, frontend, lint, typecheck, test, and build checks.
+- [x] 3.6 Run lint, typecheck, API/frontend/unit tests, and build checks.
+- [ ] 3.7 Apply the catalog migration and run PostgreSQL integration tests when a database is available.
 
-## Checkpoint — implementation paused at 3.6
+## Checkpoint — catalog implementation complete; database verification pending
 
-Implementation is complete through task 3.5. Remaining work is verification and blocker triage; do not start the next OpenSpec phase until this checkpoint is reviewed.
+Application work is complete. The code and automated checks are ready; task 3.7 remains an environment-dependent release gate because the Docker daemon/PostgreSQL database is unavailable in this session.
 
 ### Verification completed
 
 - `prisma format`, `prisma generate`, and `prisma validate` passed.
-- `pnpm typecheck` passed for all workspaces.
-- Targeted ESLint passed for the changed implementation and test files.
-- Shared tests passed (22); watchlist UI tests passed (3); worker tests passed (15).
-- Relevant API tests passed (13), including metadata RPC fixtures and API auth tests. The PostgreSQL catalog integration test was skipped because `RUN_DB_INTEGRATION=true` and an accessible database were not available.
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` passed after resolving the reported pre-existing FOMO response-shape and lint issues.
+- Test totals: shared 22 passed; API 64 passed / 5 skipped; worker 15 passed; web 3 passed.
+- The 5 skipped API tests include the new PostgreSQL catalog ownership/transaction test and other database/provider integration tests.
 
-### Verification blockers
+### Remaining gate
 
-- Full `pnpm test` is currently blocked by 13 failures in the existing `apps/api/src/providers/fomo.test.ts`; the catalog and metadata tests passed, and database/provider integration tests were skipped.
-- `pnpm build` reaches Next.js but fails on existing ESLint configuration/code issues: missing `@next/next/no-img-element` rule references in `research-workspace.tsx` and `any` violations in `watchlist-graph.tsx`.
-- The new migration has not been applied to PostgreSQL, and the new database ownership/transaction tests still need to run against PostgreSQL.
+- The new migration has not been applied to PostgreSQL. Run `pnpm db:deploy` and `RUN_DB_INTEGRATION=true pnpm test:db` from an environment with the local Postgres service available before considering database verification complete.

@@ -4,7 +4,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { workerState } from './state.js';
 import { getWatchlist, internalFetch, callApi } from './api-client.js';
 
-export async function synchronizeWatchlist(log: FastifyBaseLogger) {
+export async function synchronizeWatchlist() {
   if (!process.env.WORKER_INGEST_TOKEN)
     throw new Error('WORKER_INGEST_TOKEN is not configured');
   const entries = await getWatchlist();
@@ -160,7 +160,7 @@ export async function startSyncLoop(log: FastifyBaseLogger) {
   );
   while (!workerState.stopped) {
     try {
-      await synchronizeWatchlist(log);
+      await synchronizeWatchlist();
       if (workerState.syncStatus !== 'waiting-for-provider-key')
         workerState.syncStatus = 'idle';
     } catch (error) {

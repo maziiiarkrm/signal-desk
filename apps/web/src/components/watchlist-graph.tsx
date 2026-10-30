@@ -143,11 +143,9 @@ export default function WatchlistGraph() {
   }, []);
 
   const handleNodeClick = useCallback(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (node: any) => {
-      const n = node as GraphNode;
-      if (n.type === 'trader') {
-        const label = (n as TraderNode).label;
+    (node: GraphNode) => {
+      if (node.type === 'trader') {
+        const label = node.label;
         if (label) router.push(`/traders/${encodeURIComponent(label)}`);
       }
     },
@@ -155,9 +153,8 @@ export default function WatchlistGraph() {
   );
 
   const nodeCanvasObject = useCallback(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (node: any, ctx: CanvasRenderingContext2D, globalScale: number) =>
-      drawNode(node as GraphNode, ctx, globalScale),
+    (node: GraphNode, ctx: CanvasRenderingContext2D, globalScale: number) =>
+      drawNode(node, ctx, globalScale),
     [],
   );
 
@@ -227,15 +224,14 @@ export default function WatchlistGraph() {
 
   return (
     <div ref={containerRef} className="graph-canvas-wrap">
-      {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
       <ForceGraph2D
-        graphData={data as any}
+        graphData={data}
         width={width}
         height={500}
         backgroundColor={BG_COLOR}
         nodeCanvasObject={nodeCanvasObject}
         nodeCanvasObjectMode={() => 'replace'}
-        nodeLabel={(node: any) => (node as GraphNode).label ?? ''}
+        nodeLabel={(node) => (node as GraphNode).label ?? ''}
         linkColor={getLinkColor}
         linkWidth={getLinkWidth}
         onNodeClick={handleNodeClick}

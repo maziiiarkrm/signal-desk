@@ -11,7 +11,6 @@ import {
   getFomoDossier,
   getFomoPositions,
   getFomoTrader,
-  getFomoTradePage,
   isFomoConfigured,
 } from '../providers/fomo-client.js';
 import { discoverByXHandle, FomoProvider } from '../providers/fomo.js';
