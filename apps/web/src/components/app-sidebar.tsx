@@ -2,14 +2,18 @@
 
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
+import React from 'react';
 import {
   Activity,
+  Bell,
   Compass,
   Crosshair,
   LayoutDashboard,
   List,
+  Search,
   Settings,
   ShieldCheck,
+  UserRound,
   Wallet,
   Zap,
 } from 'lucide-react';
@@ -28,19 +32,20 @@ export default function AppSidebar() {
   const pathname = usePathname();
 
   return (
-    <aside className="sidebar">
-      <div className="sidebar-brand">
+    <header className="sidebar app-navigation">
+      <Link href="/" className="sidebar-brand brand-link">
         <div className="sidebar-brand-icon">
           <Activity size={17} />
         </div>
         <span className="sidebar-brand-name">signaldesk</span>
-      </div>
+      </Link>
 
-      <nav className="sidebar-nav">
+      <nav className="sidebar-nav" aria-label="Main navigation">
         {navItems.map(({ href, icon: Icon, label, badge }) => (
           <Link
             key={href}
             href={href}
+            aria-current={pathname === href ? 'page' : undefined}
             className={`nav-item${pathname === href ? ' active' : ''}`}
           >
             <Icon size={17} />
@@ -49,22 +54,30 @@ export default function AppSidebar() {
           </Link>
         ))}
 
-        <div style={{ marginTop: 8, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 8 }}>
-          <Link
-            href="/settings"
-            className={`nav-item${pathname === '/settings' ? ' active' : ''}`}
-          >
-            <Settings size={17} />
-            <span className="nav-item-label">Settings</span>
-          </Link>
-        </div>
+        <span className="nav-separator" aria-hidden="true" />
+        <Link
+          href="/settings"
+          aria-current={pathname === '/settings' ? 'page' : undefined}
+          className={`nav-item${pathname === '/settings' ? ' active' : ''}`}
+        >
+          <Settings size={17} />
+          <span className="nav-item-label">Settings</span>
+        </Link>
       </nav>
 
-      <div className="sidebar-promo">
-        <strong>Connect Providers</strong>
-        <p>Link FOMO and Pump.fun data sources to start tracking traders.</p>
-        <Link href="/settings" className="sidebar-promo-btn">Configure Now</Link>
+      <div className="global-actions">
+        <Link href="/discover" className="global-search" aria-label="Search traders and wallets">
+          <Search size={17} />
+          <span>Search traders, wallets…</span>
+          <kbd>⌘ K</kbd>
+        </Link>
+        <Link href="/feed" className="icon-button" aria-label="Notifications and live feed">
+          <Bell size={18} />
+        </Link>
+        <Link href="/settings" className="icon-button account-action" aria-label="Account and settings">
+          <UserRound size={18} />
+        </Link>
       </div>
-    </aside>
+    </header>
   );
 }
