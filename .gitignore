@@ -1,6 +1,22 @@
-./node_modules
-./apps/api/node_modules
-./apps/api/dist
-./apps/web/node_modules
-./apps/worker/node_modules
-./apps/worker/dist
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build output
+dist/
+**/dist/
+.next/
+**/.next/
+
+# Generated build metadata
+*.tsbuildinfo
+coverage/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# macOS metadata
+.DS_Store
+**/.DS_Store
