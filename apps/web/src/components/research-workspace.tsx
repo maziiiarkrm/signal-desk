@@ -15,6 +15,7 @@ import {
 import { ProviderStatus } from './provider-status';
 import { WatchlistCatalog } from './watchlist-catalog';
 import { ComboWatchlists } from './combo-watchlists';
+import { AlertDeliverySettings } from './alert-delivery-settings';
 import { AlertsInbox } from './alerts-inbox';
 
 type Section =
@@ -548,6 +549,7 @@ function SettingsPanel() {
   return (
     <div className="settings-grid">
       <AccountPanel />
+      <AlertDeliverySettings />
       <section className="panel settings-card">
         <div className="settings-title">
           <div className="metric-icon teal">
@@ -588,7 +590,7 @@ function SettingsPanel() {
 function AccountPanel() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [account, setAccount] = useState<{ email: string } | null>(null);
+  const [account, setAccount] = useState<{ email: string; emailVerified: boolean } | null>(null);
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [message, setMessage] = useState('Checking account…');
   const [busy, setBusy] = useState(false);
@@ -599,7 +601,7 @@ function AccountPanel() {
       .then(async (response) => {
         if (!response.ok) throw new Error('Signed out');
         return response.json() as Promise<{
-          data: { user: { email: string } };
+          data: { user: { email: string; emailVerified: boolean } };
         }>;
       })
       .then((payload) => {
@@ -629,14 +631,18 @@ function AccountPanel() {
         body: JSON.stringify({ email, password }),
       });
       const payload = (await response.json()) as {
-        data?: { user: { email: string } };
+        data?: { user: { email: string; emailVerified: boolean } };
         error?: { message?: string };
       };
       if (!response.ok || !payload.data)
         throw new Error(payload.error?.message ?? 'Account request failed');
       setAccount(payload.data.user);
       setPassword('');
-      setMessage('Signed in. Private workspace data is now available.');
+      setMessage(
+        payload.data.user.emailVerified
+          ? 'Signed in. Private workspace data is now available.'
+          : 'Account created. Verify your email before email alerts can be delivered.',
+      );
     } catch (error) {
       setMessage(
         error instanceof Error ? error.message : 'Account request failed',
@@ -677,6 +683,7 @@ function AccountPanel() {
       {account ? (
         <div className="account-state">
           <b>{account.email}</b>
+          {!account.emailVerified && <small>Email verification required for email alerts.</small>}
           <button className="subtle-button" onClick={signOut} disabled={busy}>
             Sign out
           </button>

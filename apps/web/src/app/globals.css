@@ -1125,6 +1125,25 @@ footer {
 .combo-history > b { font-size: 11px; }
 .combo-history li { display: flex; justify-content: space-between; gap: 12px; }
 .combo-history time { color: var(--muted); white-space: nowrap; }
+.delivery-settings { display: grid; gap: 16px; grid-column: 1 / -1; }
+.delivery-settings h3 { margin: 0; font-size: 13px; }
+.delivery-connection-grid,
+.delivery-channel-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.delivery-connection-grid > section,
+.delivery-channel-lists > section,
+.delivery-history { display: grid; align-content: start; gap: 8px; }
+.delivery-connection-grid p,
+.delivery-connection-grid small { margin: 0; color: var(--muted); font-size: 11px; }
+.delivery-connection-grid a { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
+.delivery-channel-lists ul,
+.delivery-history ul { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.delivery-channel-lists li,
+.delivery-history li { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--line); }
+.delivery-channel-lists li > span:first-child,
+.delivery-history li > span:first-child { flex: 1 1 auto; overflow-wrap: anywhere; }
+.delivery-channel-lists li label { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); font-size: 10px; }
+.delivery-channel-lists li input { accent-color: var(--lime); }
+.delivery-history small { color: var(--amber); font-size: 10px; }
 @media (max-width: 1100px) {
   .catalog-forms,
   .catalog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1135,6 +1154,8 @@ footer {
   .catalog-monitoring-grid { grid-template-columns: minmax(0, 1fr); }
   .combo-selectors { grid-template-columns: minmax(0, 1fr); }
   .combo-history li { flex-direction: column; gap: 2px; }
+  .delivery-connection-grid,
+  .delivery-channel-lists { grid-template-columns: minmax(0, 1fr); }
   .catalog-wallet-list li { flex-direction: column; }
   .catalog-wallet-list li form { width: 100%; }
   .catalog-wallet-list li input { flex: 1; width: auto; }

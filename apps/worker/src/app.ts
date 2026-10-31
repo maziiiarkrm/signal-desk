@@ -9,9 +9,11 @@ export function createWorkerApp(
     chainMonitoring?: string;
     solana?: string;
     robinhood?: string;
+    alertDelivery?: string;
   } = () => ({
     stream: 'idle',
     sync: 'idle',
+    alertDelivery: 'idle',
   }),
 ) {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'info' } });

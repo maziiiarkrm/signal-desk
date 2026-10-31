@@ -13,6 +13,8 @@ export const workerState = {
     process.env.WORKER_SYNC_ENABLED === 'true' ? 'starting' : 'disabled',
   chainMonitoringStatus:
     process.env.CHAIN_MONITORING_ENABLED === 'true' ? 'starting' : 'disabled',
+  alertDeliveryStatus:
+    process.env.ALERT_DELIVERY_ENABLED === 'true' ? 'starting' : 'disabled',
   solanaMonitoringStatus:
     process.env.CHAIN_MONITORING_ENABLED === 'true' ? 'starting' : 'disabled',
   robinhoodMonitoringStatus:
