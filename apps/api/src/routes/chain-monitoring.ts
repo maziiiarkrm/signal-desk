@@ -6,6 +6,7 @@ import {
 } from '@cti/shared';
 import { requireUser } from '../auth.js';
 import { hasValidWorkerToken } from '../security.js';
+import { evaluateCombosForObservation } from '../combos/persisted-evaluator.js';
 
 function unauthorizedWorker(reply: FastifyReply) {
   return reply.status(401).send({
@@ -26,7 +27,9 @@ export interface NetworkMonitoringStateInput {
   now?: Date;
 }
 
-export function resolveNetworkMonitoringState(input: NetworkMonitoringStateInput) {
+export function resolveNetworkMonitoringState(
+  input: NetworkMonitoringStateInput,
+) {
   const capabilityStatus = (capability: 'holdingsStatus' | 'tradesStatus') => {
     if (!input.configured) return 'unconfigured';
     if (!input.walletCount || !input.coinCount) return 'unavailable';
@@ -43,14 +46,16 @@ export function resolveNetworkMonitoringState(input: NetworkMonitoringStateInput
   };
   const holdings = capabilityStatus('holdingsStatus');
   const trades = capabilityStatus('tradesStatus');
-  const lastSuccessfulSyncAt = input.syncStates
-    .map((state) => state.lastSuccessfulSyncAt)
-    .filter((date): date is Date => date instanceof Date)
-    .sort((left, right) => right.getTime() - left.getTime())[0] ?? null;
+  const lastSuccessfulSyncAt =
+    input.syncStates
+      .map((state) => state.lastSuccessfulSyncAt)
+      .filter((date): date is Date => date instanceof Date)
+      .sort((left, right) => right.getTime() - left.getTime())[0] ?? null;
 
   let status: string;
   if (!input.configured) status = 'unconfigured';
-  else if (!input.walletCount || !input.coinCount) status = 'waiting-for-watchlist';
+  else if (!input.walletCount || !input.coinCount)
+    status = 'waiting-for-watchlist';
   else if (input.latestRunStatus === 'running') status = 'syncing';
   else if (
     input.latestRunStatus === 'failed' ||
@@ -175,6 +180,15 @@ export function registerChainMonitoringRoutes(
             select: { normalizedAddress: true },
           })
         : [];
+      const allTrackedCoins = trackedWallets.length
+        ? await prisma.watchedCoin.findMany({
+            where: {
+              userId: { in: trackedWallets.map((wallet) => wallet.userId) },
+              network: observation.network,
+            },
+            select: { normalizedAddress: true },
+          })
+        : [];
       const trackedAddresses = new Set(
         trackedCoins.map((coin) => coin.normalizedAddress),
       );
@@ -269,6 +283,53 @@ export function registerChainMonitoringRoutes(
             : sourceTimestamp,
           dataMode: 'polled',
         }));
+        if (
+          observation.capabilities.holdings === 'supported' &&
+          allTrackedCoins.length
+        ) {
+          const currentHoldings = new Set(
+            holdingRows.map((holding) => holding.normalizedTokenAddress),
+          );
+          const previousSnapshots =
+            await transaction.chainHoldingSnapshot.findMany({
+              where: {
+                network: observation.network,
+                normalizedWalletAddress,
+                normalizedTokenAddress: {
+                  in: allTrackedCoins.map((coin) => coin.normalizedAddress),
+                },
+                observedAt: { lt: observedAt },
+              },
+              orderBy: { observedAt: 'desc' },
+              select: {
+                normalizedTokenAddress: true,
+                quantity: true,
+              },
+            });
+          const seenTokens = new Set<string>();
+          for (const previous of previousSnapshots) {
+            if (seenTokens.has(previous.normalizedTokenAddress)) continue;
+            seenTokens.add(previous.normalizedTokenAddress);
+            if (
+              previous.quantity.greaterThan(0) &&
+              !currentHoldings.has(previous.normalizedTokenAddress)
+            ) {
+              holdingRows.push({
+                network: observation.network,
+                walletAddress: observation.walletAddress,
+                normalizedWalletAddress,
+                tokenAddress: previous.normalizedTokenAddress,
+                normalizedTokenAddress: previous.normalizedTokenAddress,
+                tokenSymbol: null,
+                quantity: '0',
+                provider: observation.provider,
+                observedAt,
+                sourceTimestamp,
+                dataMode: 'polled',
+              });
+            }
+          }
+        }
         const insertedSnapshots = holdingRows.length
           ? await transaction.chainHoldingSnapshot.createMany({
               data: holdingRows,
@@ -283,6 +344,20 @@ export function registerChainMonitoringRoutes(
         const cursorAdvanced = ['supported', 'partial'].includes(
           observation.capabilities.trades,
         );
+        const existingSyncState =
+          await transaction.providerSyncState.findUnique({
+            where: {
+              provider_resourceKey: {
+                provider: observation.provider,
+                resourceKey: providerResourceKey,
+              },
+            },
+            select: { lastSuccessfulSyncAt: true },
+          });
+        const observationIsOutOfOrder = Boolean(
+          existingSyncState?.lastSuccessfulSyncAt &&
+            existingSyncState.lastSuccessfulSyncAt > observedAt,
+        );
         await transaction.providerSyncState.upsert({
           where: {
             provider_resourceKey: {
@@ -291,14 +366,20 @@ export function registerChainMonitoringRoutes(
             },
           },
           update: {
-            ...(cursorAdvanced ? { cursor: observation.cursor ?? null } : {}),
-            ...(hasSuccessfulCapability
+            ...(!observationIsOutOfOrder && cursorAdvanced
+              ? { cursor: observation.cursor ?? null }
+              : {}),
+            ...(!observationIsOutOfOrder && hasSuccessfulCapability
               ? { lastSuccessfulSyncAt: observedAt }
               : {}),
             lastAttemptAt: observedAt,
-            holdingsStatus: observation.capabilities.holdings,
-            tradesStatus: observation.capabilities.trades,
-            lastErrorCode: observation.errorCode,
+            ...(!observationIsOutOfOrder
+              ? {
+                  holdingsStatus: observation.capabilities.holdings,
+                  tradesStatus: observation.capabilities.trades,
+                  lastErrorCode: observation.errorCode,
+                }
+              : {}),
           },
           create: {
             provider: observation.provider,
@@ -312,10 +393,29 @@ export function registerChainMonitoringRoutes(
           },
         });
 
+        const combosEvaluated = observationIsOutOfOrder
+          ? 0
+          : await evaluateCombosForObservation(transaction, {
+              network: observation.network,
+              normalizedWalletAddress,
+              observedAt,
+              trades: observation.trades.map((trade) => ({
+                network: observation.network,
+                tokenAddress: normalizeWatchlistAddress(
+                  observation.network,
+                  trade.tokenAddress,
+                ),
+                externalId: trade.externalId,
+                side: trade.side,
+                tradedAt: new Date(trade.tradedAt),
+              })),
+            });
+
         return {
           walletId: wallet.id,
           tradesWritten: insertedTrades.count,
           holdingsWritten: insertedSnapshots.count,
+          combosEvaluated,
         };
       });
 

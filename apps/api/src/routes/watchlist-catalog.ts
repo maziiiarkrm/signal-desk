@@ -49,6 +49,22 @@ function metadataRefreshFields(metadata: TokenMetadataResult) {
   };
 }
 
+async function invalidatePersonCombos(
+  prisma: PrismaClient,
+  userId: string,
+  personId: string,
+) {
+  await prisma.comboWatchlist.updateMany({
+    where: { userId, people: { some: { personId } } },
+    data: {
+      evaluationStatus: 'indeterminate',
+      evaluationError: 'HOLDER_MEMBERSHIP_CHANGED',
+      lastEvaluatedAt: new Date(),
+      lastFreshObservationAt: null,
+    },
+  });
+}
+
 export function registerWatchlistCatalogRoutes(
   app: FastifyInstance,
   prisma: PrismaClient,
@@ -152,36 +168,68 @@ export function registerWatchlistCatalogRoutes(
         })
         .parse(request.body ?? {});
 
-      try {
-        const deleted = await prisma.$transaction(async (transaction) => {
-          const person = await transaction.watchlistPerson.findFirst({
-            where: { id: personId, userId: user.id },
-            include: { wallets: { select: { id: true } } },
-          });
-          if (!person) return false;
-          const walletIds = person.wallets.map((wallet) => wallet.id);
-          const suppliedIds = Object.keys(input.walletLabels);
-          if (
-            walletIds.length !== suppliedIds.length ||
-            walletIds.some((walletId) => !(walletId in input.walletLabels))
-          )
-            throw new Error('PERSON_WALLET_LABELS_REQUIRED');
-
-          for (const wallet of person.wallets) {
-            await transaction.watchlistWallet.update({
-              where: { id: wallet.id },
-              data: {
-                personId: null,
-                label: input.walletLabels[wallet.id]!.trim(),
-              },
-            });
-          }
-          await transaction.watchlistPerson.delete({ where: { id: personId } });
-          return true;
+      const comboMembership = await prisma.comboPersonMember.findFirst({
+        where: { userId: user.id, personId },
+        select: { comboId: true },
+      });
+      if (comboMembership)
+        return reply.status(409).send({
+          error: {
+            code: 'COMBO_HOLDER_IN_USE',
+            message: 'Remove this person from combos before deleting it.',
+            requestId: request.id,
+          },
         });
+
+      try {
+        const deleted = await prisma.$transaction(
+          async (transaction) => {
+            const person = await transaction.watchlistPerson.findFirst({
+              where: { id: personId, userId: user.id },
+              include: { wallets: { select: { id: true } } },
+            });
+            if (!person) return false;
+            const selectedInCombo =
+              await transaction.comboPersonMember.findFirst({
+                where: { userId: user.id, personId },
+                select: { comboId: true },
+              });
+            if (selectedInCombo) throw new Error('PERSON_IN_COMBO');
+            const walletIds = person.wallets.map((wallet) => wallet.id);
+            const suppliedIds = Object.keys(input.walletLabels);
+            if (
+              walletIds.length !== suppliedIds.length ||
+              walletIds.some((walletId) => !(walletId in input.walletLabels))
+            )
+              throw new Error('PERSON_WALLET_LABELS_REQUIRED');
+
+            for (const wallet of person.wallets) {
+              await transaction.watchlistWallet.update({
+                where: { id: wallet.id },
+                data: {
+                  personId: null,
+                  label: input.walletLabels[wallet.id]!.trim(),
+                },
+              });
+            }
+            await transaction.watchlistPerson.delete({
+              where: { id: personId },
+            });
+            return true;
+          },
+          { isolationLevel: 'Serializable' },
+        );
         if (!deleted) return sendNotFound(reply, request.id);
         return reply.status(204).send();
       } catch (error) {
+        if (error instanceof Error && error.message === 'PERSON_IN_COMBO')
+          return reply.status(409).send({
+            error: {
+              code: 'COMBO_HOLDER_IN_USE',
+              message: 'Remove this person from combos before deleting it.',
+              requestId: request.id,
+            },
+          });
         if (
           error instanceof Error &&
           error.message === 'PERSON_WALLET_LABELS_REQUIRED'
@@ -266,12 +314,35 @@ export function registerWatchlistCatalogRoutes(
         });
         if (!person) return sendNotFound(reply, request.id);
         try {
-          return {
-            data: await prisma.watchlistWallet.update({
-              where: { id: wallet.id },
-              data: { personId: person.id, label: null },
-            }),
-          };
+          const updated = await prisma.$transaction(
+            async (transaction) => {
+              const overlap = await transaction.comboPersonMember.findFirst({
+                where: {
+                  userId: user.id,
+                  personId: person.id,
+                  combo: { wallets: { some: { walletId: wallet.id } } },
+                },
+                select: { comboId: true },
+              });
+              if (overlap) return null;
+              return transaction.watchlistWallet.update({
+                where: { id: wallet.id },
+                data: { personId: person.id, label: null },
+              });
+            },
+            { isolationLevel: 'Serializable' },
+          );
+          if (!updated)
+            return reply.status(409).send({
+              error: {
+                code: 'COMBO_HOLDER_OVERLAP',
+                message:
+                  'Remove this wallet from the combo before assigning it to a selected person.',
+                requestId: request.id,
+              },
+            });
+          await invalidatePersonCombos(prisma, user.id, person.id);
+          return { data: updated };
         } catch (error) {
           if (isUniqueConstraintError(error))
             return sendConflict(
@@ -293,12 +364,14 @@ export function registerWatchlistCatalogRoutes(
               requestId: request.id,
             },
           });
-        return {
-          data: await prisma.watchlistWallet.update({
-            where: { id: wallet.id },
-            data: { personId: null, label: input.label.trim() },
-          }),
-        };
+        const detachedFromPerson = wallet.personId;
+        const updated = await prisma.watchlistWallet.update({
+          where: { id: wallet.id },
+          data: { personId: null, label: input.label.trim() },
+        });
+        if (detachedFromPerson)
+          await invalidatePersonCombos(prisma, user.id, detachedFromPerson);
+        return { data: updated };
       }
 
       if (wallet.personId)
@@ -325,10 +398,36 @@ export function registerWatchlistCatalogRoutes(
       const user = await requireUser(request, reply, prisma, true);
       if (!user) return;
       const walletId = personIdSchema.parse(request.params.walletId);
-      const result = await prisma.watchlistWallet.deleteMany({
-        where: { id: walletId, userId: user.id },
-      });
-      if (!result.count) return sendNotFound(reply, request.id);
+      const deleted = await prisma.$transaction(
+        async (transaction) => {
+          const wallet = await transaction.watchlistWallet.findFirst({
+            where: { id: walletId, userId: user.id },
+            select: { id: true, personId: true },
+          });
+          if (!wallet) return { kind: 'not-found' as const };
+          const comboMembership = await transaction.comboWalletMember.findFirst(
+            {
+              where: { userId: user.id, walletId },
+              select: { comboId: true },
+            },
+          );
+          if (comboMembership) return { kind: 'in-use' as const };
+          await transaction.watchlistWallet.delete({ where: { id: walletId } });
+          return { kind: 'deleted' as const, personId: wallet.personId };
+        },
+        { isolationLevel: 'Serializable' },
+      );
+      if (deleted.kind === 'not-found') return sendNotFound(reply, request.id);
+      if (deleted.kind === 'in-use')
+        return reply.status(409).send({
+          error: {
+            code: 'COMBO_HOLDER_IN_USE',
+            message: 'Remove this wallet from combos before deleting it.',
+            requestId: request.id,
+          },
+        });
+      if (deleted.personId)
+        await invalidatePersonCombos(prisma, user.id, deleted.personId);
       return reply.status(204).send();
     },
   );
@@ -426,10 +525,32 @@ export function registerWatchlistCatalogRoutes(
       const user = await requireUser(request, reply, prisma, true);
       if (!user) return;
       const coinId = personIdSchema.parse(request.params.coinId);
-      const result = await prisma.watchedCoin.deleteMany({
-        where: { id: coinId, userId: user.id },
-      });
-      if (!result.count) return sendNotFound(reply, request.id);
+      const deleted = await prisma.$transaction(
+        async (transaction) => {
+          const coin = await transaction.watchedCoin.findFirst({
+            where: { id: coinId, userId: user.id },
+            select: { id: true },
+          });
+          if (!coin) return 'not-found' as const;
+          const comboMembership = await transaction.comboCoinMember.findFirst({
+            where: { userId: user.id, coinId },
+            select: { comboId: true },
+          });
+          if (comboMembership) return 'in-use' as const;
+          await transaction.watchedCoin.delete({ where: { id: coinId } });
+          return 'deleted' as const;
+        },
+        { isolationLevel: 'Serializable' },
+      );
+      if (deleted === 'not-found') return sendNotFound(reply, request.id);
+      if (deleted === 'in-use')
+        return reply.status(409).send({
+          error: {
+            code: 'COMBO_COIN_IN_USE',
+            message: 'Remove this coin from combos before deleting it.',
+            requestId: request.id,
+          },
+        });
       return reply.status(204).send();
     },
   );

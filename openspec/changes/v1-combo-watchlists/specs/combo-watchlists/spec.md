@@ -46,6 +46,13 @@ The system MUST match a standalone wallet against a coin only on the same networ
 - WHEN multiple same-network wallets attached to one person match the same coin
 - THEN the person contributes one holder match for that coin
 
+#### Scenario: Reject a person and their wallet as duplicate holders
+
+- WHEN a combo selects a person and a wallet currently assigned to that person
+- THEN the system rejects the combo mutation
+- AND WHEN a standalone wallet selected by a combo is assigned to a selected person
+- THEN the system rejects the wallet assignment without changing either resource
+
 ### Requirement: Combo state follows observed buys and holdings
 
 The system MUST treat an observed qualifying buy or current holding as a holder/coin match. A matching sell MUST update the holder's current match state. The system MUST distinguish stale/unavailable observations from a confirmed non-match.
@@ -60,6 +67,13 @@ The system MUST treat an observed qualifying buy or current holding as a holder/
 - WHEN required observations are stale, partial, or unavailable
 - THEN the combo evaluation is marked indeterminate/degraded
 - AND MUST NOT treat missing data as a confirmed non-match
+
+#### Scenario: Required holdings become stale
+
+- WHEN any required same-network wallet/coin holdings observation is unsupported, unavailable, or older than 15 minutes
+- THEN the combo is shown as indeterminate and retains its last known active/inactive state
+- AND no qualification, activity, or deactivation event is emitted while it remains indeterminate
+- AND the combo is reevaluated when fresh supported holdings arrive
 
 ### Requirement: Active combo changes produce bounded notifications
 

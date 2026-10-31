@@ -19,6 +19,24 @@ enum TokenMetadataStatus {
   provider_error
 }
 
+enum ComboThresholdMode {
+  any
+  all
+  k_of_n
+}
+
+enum ComboEvaluationStatus {
+  determinate
+  indeterminate
+}
+
+enum ComboEventType {
+  qualified
+  reactivated
+  activity
+  deactivated
+}
+
 model User {
   id               String            @id @default(uuid()) @db.Uuid
   email            String            @unique @db.VarChar(320)
@@ -32,6 +50,7 @@ model User {
   watchedCoins     WatchedCoin[]
   alertPreferences AlertPreference?
   alerts           Alert[]
+  comboWatchlists  ComboWatchlist[]
 }
 
 model UserSession {
@@ -192,14 +211,15 @@ model WatchlistEntry {
 }
 
 model WatchlistPerson {
-  id             String            @id @default(uuid()) @db.Uuid
-  userId         String            @db.Uuid
-  name           String            @db.VarChar(64)
-  normalizedName String            @db.VarChar(64)
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
-  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  wallets        WatchlistWallet[]
+  id               String              @id @default(uuid()) @db.Uuid
+  userId           String              @db.Uuid
+  name             String              @db.VarChar(64)
+  normalizedName   String              @db.VarChar(64)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  user             User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallets          WatchlistWallet[]
+  comboMemberships ComboPersonMember[]
 
   @@unique([id, userId])
   @@unique([userId, normalizedName])
@@ -207,18 +227,20 @@ model WatchlistPerson {
 }
 
 model WatchlistWallet {
-  id                String           @id @default(uuid()) @db.Uuid
-  userId            String           @db.Uuid
+  id                String              @id @default(uuid()) @db.Uuid
+  userId            String              @db.Uuid
   network           WatchlistNetwork
-  address           String           @db.VarChar(128)
-  normalizedAddress String           @db.VarChar(128)
-  label             String?          @db.VarChar(64)
-  personId          String?          @db.Uuid
-  createdAt         DateTime         @default(now())
-  updatedAt         DateTime         @updatedAt
-  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  person            WatchlistPerson? @relation(fields: [personId, userId], references: [id, userId], onDelete: Restrict)
+  address           String              @db.VarChar(128)
+  normalizedAddress String              @db.VarChar(128)
+  label             String?             @db.VarChar(64)
+  personId          String?             @db.Uuid
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  person            WatchlistPerson?    @relation(fields: [personId, userId], references: [id, userId], onDelete: Restrict)
+  comboMemberships  ComboWalletMember[]
 
+  @@unique([id, userId])
   @@unique([userId, network, normalizedAddress])
   @@index([userId, personId, createdAt])
   @@index([network, normalizedAddress])
@@ -239,7 +261,9 @@ model WatchedCoin {
   createdAt         DateTime            @default(now())
   updatedAt         DateTime            @updatedAt
   user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  comboMemberships  ComboCoinMember[]
 
+  @@unique([id, userId])
   @@unique([userId, network, normalizedAddress])
   @@index([userId, createdAt])
   @@index([network, normalizedAddress])
@@ -263,6 +287,100 @@ model ChainHoldingSnapshot {
   @@unique([network, normalizedWalletAddress, normalizedTokenAddress, observedAt])
   @@index([network, normalizedWalletAddress, observedAt])
   @@index([network, normalizedTokenAddress, observedAt])
+}
+
+model ComboWatchlist {
+  id                     String                @id @default(uuid()) @db.Uuid
+  userId                 String                @db.Uuid
+  name                   String                @db.VarChar(64)
+  normalizedName         String                @db.VarChar(64)
+  holderThresholdMode    ComboThresholdMode    @default(any)
+  holderThresholdK       Int?
+  coinThresholdMode      ComboThresholdMode    @default(any)
+  coinThresholdK         Int?
+  isActive               Boolean               @default(false)
+  everActivated          Boolean               @default(false)
+  evaluationStatus       ComboEvaluationStatus @default(indeterminate)
+  evaluationError        String?               @db.VarChar(64)
+  matchedCoinCount       Int                   @default(0)
+  matchCounts            Json?
+  lastEvaluatedAt        DateTime?
+  lastFreshObservationAt DateTime?
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime              @updatedAt
+  user                   User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  people                 ComboPersonMember[]
+  wallets                ComboWalletMember[]
+  coins                  ComboCoinMember[]
+  events                 ComboEvent[]
+  sourceReceipts         ComboSourceReceipt[]
+
+  @@unique([id, userId])
+  @@unique([userId, normalizedName])
+  @@index([userId, createdAt])
+}
+
+model ComboPersonMember {
+  comboId   String          @db.Uuid
+  userId    String          @db.Uuid
+  personId  String          @db.Uuid
+  createdAt DateTime        @default(now())
+  combo     ComboWatchlist  @relation(fields: [comboId, userId], references: [id, userId], onDelete: Cascade)
+  person    WatchlistPerson @relation(fields: [personId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@id([comboId, personId])
+  @@index([userId, personId])
+}
+
+model ComboWalletMember {
+  comboId   String          @db.Uuid
+  userId    String          @db.Uuid
+  walletId  String          @db.Uuid
+  createdAt DateTime        @default(now())
+  combo     ComboWatchlist  @relation(fields: [comboId, userId], references: [id, userId], onDelete: Cascade)
+  wallet    WatchlistWallet @relation(fields: [walletId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@id([comboId, walletId])
+  @@index([userId, walletId])
+}
+
+model ComboCoinMember {
+  comboId   String         @db.Uuid
+  userId    String         @db.Uuid
+  coinId    String         @db.Uuid
+  createdAt DateTime       @default(now())
+  combo     ComboWatchlist @relation(fields: [comboId, userId], references: [id, userId], onDelete: Cascade)
+  coin      WatchedCoin    @relation(fields: [coinId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@id([comboId, coinId])
+  @@index([userId, coinId])
+}
+
+model ComboEvent {
+  id         String         @id @default(uuid()) @db.Uuid
+  comboId    String         @db.Uuid
+  userId     String         @db.Uuid
+  type       ComboEventType
+  sourceKey  String         @db.VarChar(255)
+  occurredAt DateTime?
+  payload    Json
+  createdAt  DateTime       @default(now())
+  combo      ComboWatchlist @relation(fields: [comboId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@unique([comboId, sourceKey])
+  @@index([userId, comboId, createdAt])
+}
+
+model ComboSourceReceipt {
+  id         String         @id @default(uuid()) @db.Uuid
+  comboId    String         @db.Uuid
+  userId     String         @db.Uuid
+  sourceKey  String         @db.VarChar(255)
+  receivedAt DateTime       @default(now())
+  combo      ComboWatchlist @relation(fields: [comboId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@unique([comboId, sourceKey])
+  @@index([userId, comboId, receivedAt])
 }
 
 model AlertPreference {

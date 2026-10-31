@@ -19,8 +19,8 @@
 - [x] 3.4 Expose last observation, freshness, provider/network capability status, and partial coverage to API/UI.
 - [x] 3.5 Add worker/provider and API integration tests for duplicates, retries, partial data, provider failure, cursor resume, and cross-chain filtering.
 - [ ] 3.6 Verify Solana end-to-end, then Robinhood Chain end-to-end, with valid provider credentials and approved account terms before V1 completion.
-- [ ] 3.7 Apply the chain-monitoring migration and run PostgreSQL integration tests when a database is available.
+- [x] 3.7 Apply the chain-monitoring migration and run PostgreSQL integration tests when a database is available.
 
-## Checkpoint — paused before task 3.6
+## Checkpoint — paused before live provider verification
 
-The requested status subtask (3.4) is complete. The deterministic provider, scheduler, and status tests in 3.5 were already added and pass. Pausing before live provider verification (3.6); that requires operator credentials and account terms. Database migration/integration (3.7) requires PostgreSQL; the Docker daemon is unavailable in this session. No combo or notification work is being started at this checkpoint.
+The deterministic provider, scheduler, and status tests in 3.5 pass. Task 3.7 is complete: `pnpm db:deploy` applied the chain-monitoring migration to an isolated PostgreSQL instance, and `RUN_DB_INTEGRATION=true pnpm test:db` passed (73 tests; 2 skipped). The live end-to-end verification in 3.6 remains blocked until valid Helius and Bitquery/RPC credentials are configured and the operator confirms the applicable account terms are approved. No combo or notification work is being started at this checkpoint.

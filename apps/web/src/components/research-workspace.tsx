@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { ProviderStatus } from './provider-status';
 import { WatchlistCatalog } from './watchlist-catalog';
+import { ComboWatchlists } from './combo-watchlists';
 import { AlertsInbox } from './alerts-inbox';
 
 type Section =
@@ -487,7 +488,10 @@ export function ResearchWorkspace({
                 <SaveResearchButton subject={identifier} kind="wallet" initialChain={selectedWalletChain} />
               )}
               {section === 'watchlist' ? (
-                <WatchlistCatalog />
+                <>
+                  <WatchlistCatalog />
+                  <ComboWatchlists />
+                </>
               ) : section === 'alerts' ? (
                 <AlertsInbox />
               ) : section === 'discover' && lookupMode === 'trader' && searchResults.status !== 'idle' ? (

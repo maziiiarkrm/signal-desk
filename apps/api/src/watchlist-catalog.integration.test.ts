@@ -302,7 +302,7 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
         where: {
           provider_resourceKey: {
             provider: 'helius',
-            resourceKey: `solana:${monitoringWallet}`,
+            resourceKey: `solana:${monitoredWallet}`,
           },
         },
       }),

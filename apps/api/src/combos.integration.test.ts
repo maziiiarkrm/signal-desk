@@ -1,0 +1,395 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { Keypair } from '@solana/web3.js';
+import type { FastifyInstance } from 'fastify';
+import type { TokenMetadataResolver } from './providers/token-metadata.js';
+import { createApiApp } from './app.js';
+
+const enabled = process.env.RUN_DB_INTEGRATION === 'true';
+const describeDatabase = describe.skipIf(!enabled);
+const db = new PrismaClient();
+
+describeDatabase('combo watchlist PostgreSQL/API integration', () => {
+  let app: FastifyInstance | undefined;
+  const suffix = randomUUID().replaceAll('-', '').slice(0, 20);
+  const emailA = `combo-a-${randomUUID()}@example.test`;
+  const emailB = `combo-b-${randomUUID()}@example.test`;
+  const previousWorkerToken = process.env.WORKER_INGEST_TOKEN;
+
+  afterAll(async () => {
+    await app?.close();
+    await db.user.deleteMany({ where: { email: { in: [emailA, emailB] } } });
+    await db.$disconnect();
+    if (previousWorkerToken === undefined)
+      delete process.env.WORKER_INGEST_TOKEN;
+    else process.env.WORKER_INGEST_TOKEN = previousWorkerToken;
+  });
+
+  it('scopes CRUD to owners and rejects invalid thresholds and duplicate holders', async () => {
+    process.env.WORKER_INGEST_TOKEN = `worker-${suffix}`;
+    const metadataResolver = {
+      resolve: async () => ({
+        name: null,
+        symbol: null,
+        source: null,
+        status: 'unresolved' as const,
+        fetchedAt: new Date(),
+      }),
+    } as TokenMetadataResolver;
+    app = await createApiApp({
+      prisma: db,
+      tokenMetadataResolver: metadataResolver,
+    });
+
+    const register = async (email: string) => {
+      const response = await app!.inject({
+        method: 'POST',
+        url: '/api/v1/auth/register',
+        payload: { email, password: 'correct horse battery staple' },
+      });
+      expect(response.statusCode).toBe(201);
+      return {
+        cookie: String(response.headers['set-cookie']).split(';')[0]!,
+        csrf: response.json().csrfToken as string,
+      };
+    };
+    const userA = await register(emailA);
+    const userB = await register(emailB);
+    const headers = (user: typeof userA) => ({
+      cookie: user.cookie,
+      'x-csrf-token': user.csrf,
+      'content-type': 'application/json',
+    });
+
+    const createPerson = async (name: string) => {
+      const response = await app!.inject({
+        method: 'POST',
+        url: '/api/v1/watchlist/people',
+        headers: headers(userA),
+        payload: { name },
+      });
+      expect(response.statusCode).toBe(201);
+      return response.json().data.id as string;
+    };
+    const personId = await createPerson(`Person ${suffix}`);
+    const personWalletAddress = Keypair.generate().publicKey.toBase58();
+    const personWalletResponse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/wallets',
+      headers: headers(userA),
+      payload: {
+        network: 'solana',
+        address: personWalletAddress,
+        label: 'Person wallet',
+      },
+    });
+    expect(personWalletResponse.statusCode).toBe(201);
+    const personWalletId = personWalletResponse.json().data.id as string;
+    const attachWallet = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/watchlist/wallets/${personWalletId}`,
+      headers: headers(userA),
+      payload: { personId },
+    });
+    expect(attachWallet.statusCode).toBe(200);
+
+    const standaloneAddress = Keypair.generate().publicKey.toBase58();
+    const standaloneResponse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/wallets',
+      headers: headers(userA),
+      payload: {
+        network: 'solana',
+        address: standaloneAddress,
+        label: 'Standalone wallet',
+      },
+    });
+    expect(standaloneResponse.statusCode).toBe(201);
+    const standaloneWalletId = standaloneResponse.json().data.id as string;
+
+    const coinResponse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/coins',
+      headers: headers(userA),
+      payload: {
+        network: 'solana',
+        address: 'So11111111111111111111111111111111111111112',
+      },
+    });
+    expect(coinResponse.statusCode).toBe(201);
+    const coinId = coinResponse.json().data.id as string;
+
+    const definition = {
+      name: `Combo ${suffix}`,
+      personIds: [personId],
+      walletIds: [standaloneWalletId],
+      coinIds: [coinId],
+      holderThreshold: { mode: 'any' },
+      coinThreshold: { mode: 'all' },
+    };
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/combos',
+      headers: headers(userA),
+      payload: definition,
+    });
+    expect(created.statusCode).toBe(201);
+    const comboId = created.json().data.id as string;
+    expect(created.json().data).toMatchObject({
+      isActive: false,
+      evaluationStatus: 'indeterminate',
+      holderThresholdMode: 'any',
+      coinThresholdMode: 'all',
+    });
+
+    const workerHeaders = {
+      'x-worker-token': process.env.WORKER_INGEST_TOKEN!,
+    };
+    const coinAddress = 'So11111111111111111111111111111111111111112';
+    const ingest = (
+      walletAddress: string,
+      observedAt: Date,
+      quantity: string | null,
+      trade?: boolean,
+      holdingsStatus = 'supported',
+    ) =>
+      app!.inject({
+        method: 'POST',
+        url: '/internal/v1/chain-monitoring/observations',
+        headers: workerHeaders,
+        payload: {
+          provider: 'helius',
+          network: 'solana',
+          walletAddress,
+          observedAt: observedAt.toISOString(),
+          cursor: `combo-${suffix}-${walletAddress.slice(-5)}-${observedAt.getTime()}`,
+          capabilities: { holdings: holdingsStatus, trades: 'supported' },
+          holdings:
+            quantity === null ? [] : [{ tokenAddress: coinAddress, quantity }],
+          trades: trade
+            ? [
+                {
+                  externalId: `combo:${suffix}:buy`,
+                  providerTradeId: `combo:${suffix}:buy`,
+                  transactionId: `combo:${suffix}:tx`,
+                  eventIndex: 0,
+                  tokenAddress: coinAddress,
+                  side: 'buy',
+                  amount: '1',
+                  tradedAt: observedAt.toISOString(),
+                },
+              ]
+            : [],
+        },
+      });
+
+    const firstObservationAt = new Date();
+    const firstWalletObservation = await ingest(
+      personWalletAddress,
+      firstObservationAt,
+      '1.25',
+    );
+    expect(firstWalletObservation.statusCode).toBe(200);
+    expect(
+      await db.comboWatchlist.findUnique({ where: { id: comboId } }),
+    ).toMatchObject({ evaluationStatus: 'indeterminate', isActive: false });
+
+    const secondWalletObservation = await ingest(
+      standaloneAddress,
+      firstObservationAt,
+      null,
+    );
+    expect(secondWalletObservation.statusCode).toBe(200);
+    expect(
+      await db.comboWatchlist.findUnique({ where: { id: comboId } }),
+    ).toMatchObject({ evaluationStatus: 'determinate', isActive: true });
+    expect(
+      await db.comboEvent.count({ where: { comboId, type: 'qualified' } }),
+    ).toBe(1);
+    await ingest(standaloneAddress, firstObservationAt, null);
+    expect(await db.comboEvent.count({ where: { comboId } })).toBe(1);
+
+    const activeTradeAt = new Date(firstObservationAt.getTime() + 2);
+    const activeTrade = await ingest(
+      personWalletAddress,
+      activeTradeAt,
+      '1.25',
+      true,
+    );
+    expect(activeTrade.statusCode).toBe(200);
+    expect(
+      await db.comboEvent.count({ where: { comboId, type: 'activity' } }),
+    ).toBe(1);
+    await ingest(personWalletAddress, activeTradeAt, '1.25', true);
+    expect(
+      await db.comboEvent.count({ where: { comboId, type: 'activity' } }),
+    ).toBe(1);
+
+    const saleAt = new Date(firstObservationAt.getTime() + 4);
+    const deactivatingSale = await ingest(personWalletAddress, saleAt, null);
+    expect(deactivatingSale.statusCode).toBe(200);
+    expect(
+      await db.comboWatchlist.findUnique({ where: { id: comboId } }),
+    ).toMatchObject({ evaluationStatus: 'determinate', isActive: false });
+    expect(
+      await db.comboEvent.count({ where: { comboId, type: 'deactivated' } }),
+    ).toBe(1);
+    await ingest(personWalletAddress, saleAt, null);
+    expect(await db.comboEvent.count({ where: { comboId } })).toBe(3);
+
+    const reactivationAt = new Date(firstObservationAt.getTime() + 6);
+    await ingest(personWalletAddress, reactivationAt, '1.25');
+    expect(
+      await db.comboEvent.count({ where: { comboId, type: 'reactivated' } }),
+    ).toBe(1);
+
+    const staleAt = new Date(Date.now() - 16 * 60_000);
+    await db.comboWatchlist.update({
+      where: { id: comboId },
+      data: { lastFreshObservationAt: staleAt },
+    });
+    const staleList = await app.inject({
+      method: 'GET',
+      url: '/api/v1/watchlist/combos',
+      headers: { cookie: userA.cookie },
+    });
+    expect(staleList.json().data[0]).toMatchObject({
+      evaluationStatus: 'indeterminate',
+      evaluationError: 'STALE_HOLDINGS',
+      freshness: 'stale',
+      isActive: true,
+    });
+    const eventCountBeforeDegradedObservation = await db.comboEvent.count({
+      where: { comboId },
+    });
+    const degradedAt = new Date(reactivationAt.getTime() + 2);
+    await ingest(personWalletAddress, degradedAt, null, false, 'partial');
+    expect(
+      await db.comboWatchlist.findUnique({ where: { id: comboId } }),
+    ).toMatchObject({ evaluationStatus: 'indeterminate', isActive: true });
+    expect(await db.comboEvent.count({ where: { comboId } })).toBe(
+      eventCountBeforeDegradedObservation,
+    );
+    const recoveredAt = new Date(degradedAt.getTime() + 2);
+    await ingest(personWalletAddress, recoveredAt, null);
+    expect(
+      await db.comboWatchlist.findUnique({ where: { id: comboId } }),
+    ).toMatchObject({ evaluationStatus: 'determinate', isActive: false });
+
+    const duplicateHolder = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/combos',
+      headers: headers(userA),
+      payload: {
+        ...definition,
+        name: `Overlap ${suffix}`,
+        walletIds: [personWalletId],
+      },
+    });
+    expect(duplicateHolder.statusCode).toBe(409);
+
+    const invalidThreshold = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/combos',
+      headers: headers(userA),
+      payload: {
+        ...definition,
+        name: `Invalid ${suffix}`,
+        holderThreshold: { mode: 'k_of_n', k: 3 },
+      },
+    });
+    expect(invalidThreshold.statusCode).toBe(400);
+
+    const foreignReference = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/combos',
+      headers: headers(userB),
+      payload: {
+        ...definition,
+        name: `Foreign ${suffix}`,
+      },
+    });
+    expect(foreignReference.statusCode).toBe(404);
+
+    const assignmentOverlap = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/watchlist/wallets/${standaloneWalletId}`,
+      headers: headers(userA),
+      payload: { personId },
+    });
+    expect(assignmentOverlap.statusCode).toBe(409);
+    expect(
+      await db.watchlistWallet.findUnique({
+        where: { id: standaloneWalletId },
+      }),
+    ).toMatchObject({ personId: null });
+
+    const protectedCoinDelete = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/watchlist/coins/${coinId}`,
+      headers: headers(userA),
+    });
+    expect(protectedCoinDelete.statusCode).toBe(409);
+    const protectedPersonDelete = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/watchlist/people/${personId}`,
+      headers: headers(userA),
+      payload: { walletLabels: { [personWalletId]: 'Detached for deletion' } },
+    });
+    expect(protectedPersonDelete.statusCode).toBe(409);
+
+    const list = await app.inject({
+      method: 'GET',
+      url: '/api/v1/watchlist/combos',
+      headers: { cookie: userA.cookie },
+    });
+    expect(list.statusCode).toBe(200);
+    expect(list.json().data).toHaveLength(1);
+    expect(list.json().data[0]).toMatchObject({
+      id: comboId,
+      people: [{ person: { id: personId } }],
+      coins: [{ coin: { id: coinId } }],
+      events: expect.arrayContaining([
+        expect.objectContaining({ type: 'qualified' }),
+        expect.objectContaining({ type: 'activity' }),
+        expect.objectContaining({ type: 'deactivated' }),
+        expect.objectContaining({ type: 'reactivated' }),
+        expect.objectContaining({ type: 'deactivated' }),
+      ]),
+    });
+
+    const foreignList = await app.inject({
+      method: 'GET',
+      url: '/api/v1/watchlist/combos',
+      headers: { cookie: userB.cookie },
+    });
+    expect(foreignList.json().data).toEqual([]);
+
+    const updatedCombo = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/watchlist/combos/${comboId}`,
+      headers: headers(userA),
+      payload: {
+        ...definition,
+        name: `Updated combo ${suffix}`,
+        holderThreshold: { mode: 'k_of_n', k: 1 },
+      },
+    });
+    expect(updatedCombo.statusCode).toBe(200);
+    expect(updatedCombo.json().data).toMatchObject({
+      id: comboId,
+      name: `Updated combo ${suffix}`,
+      evaluationStatus: 'indeterminate',
+      evaluationError: 'RULE_UPDATED',
+    });
+
+    const deletedCombo = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/watchlist/combos/${comboId}`,
+      headers: headers(userA),
+    });
+    expect(deletedCombo.statusCode).toBe(204);
+    expect(await db.comboEvent.count({ where: { comboId } })).toBe(0);
+  });
+});

@@ -19,6 +19,7 @@ import { registerWalletRoutes } from './routes/wallets.js';
 import { registerWatchlistRoutes } from './routes/watchlist.js';
 import { registerWatchlistCatalogRoutes } from './routes/watchlist-catalog.js';
 import { registerChainMonitoringRoutes } from './routes/chain-monitoring.js';
+import { registerComboRoutes } from './routes/combos.js';
 import { registerAlertRoutes } from './routes/alerts.js';
 import { registerSyncRoutes } from './routes/sync.js';
 import { registerDataRoutes } from './routes/data.js';
@@ -268,6 +269,7 @@ export async function createApiApp(
     dependencies.tokenMetadataResolver,
   );
   registerChainMonitoringRoutes(app, database);
+  registerComboRoutes(app, database);
   registerAlertRoutes(app, database);
   registerSyncRoutes(app, database);
   registerDataRoutes(app, database);

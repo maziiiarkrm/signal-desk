@@ -21,11 +21,11 @@
 - [x] 3.4 Preserve the distinction between private user groupings and evidence-backed trader identities in all copy and UI.
 - [x] 3.5 Add frontend tests for chain selection, legacy confirmation, and unresolved metadata display.
 - [x] 3.6 Run lint, typecheck, API/frontend/unit tests, and build checks.
-- [ ] 3.7 Apply the catalog migration and run PostgreSQL integration tests when a database is available.
+- [x] 3.7 Apply the catalog migration and run PostgreSQL integration tests when a database is available.
 
-## Checkpoint — catalog implementation complete; database verification pending
+## Checkpoint — catalog implementation and database verification complete
 
-Application work is complete. The code and automated checks are ready; task 3.7 remains an environment-dependent release gate because the Docker daemon/PostgreSQL database is unavailable in this session.
+Application work and database verification are complete. The migration and PostgreSQL integration tests were run against an isolated, temporary PostgreSQL instance because port 5432 was already in use by another project.
 
 ### Verification completed
 
@@ -33,7 +33,5 @@ Application work is complete. The code and automated checks are ready; task 3.7 
 - `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build` passed after resolving the reported pre-existing FOMO response-shape and lint issues.
 - Test totals: shared 22 passed; API 64 passed / 5 skipped; worker 15 passed; web 3 passed.
 - The 5 skipped API tests include the new PostgreSQL catalog ownership/transaction test and other database/provider integration tests.
-
-### Remaining gate
-
-- The new migration has not been applied to PostgreSQL. Run `pnpm db:deploy` and `RUN_DB_INTEGRATION=true pnpm test:db` from an environment with the local Postgres service available before considering database verification complete.
+- `pnpm db:deploy` applied all six migrations, including `20261030190000_watchlist_catalog` and `20261030193000_scheduled_chain_monitoring`.
+- `RUN_DB_INTEGRATION=true pnpm test:db`: 8 test files passed, 1 provider integration file skipped; 73 tests passed and 2 skipped. Fixed a misspelled fixture variable in the catalog integration test uncovered by this run.
