@@ -76,6 +76,31 @@ const definitionSchema = z
 type ComboDefinition = z.infer<typeof definitionSchema>;
 type Transaction = Prisma.TransactionClient;
 
+async function lockComboResources(
+  transaction: Transaction,
+  userId: string,
+  input: ComboDefinition,
+) {
+  for (const personId of [...input.personIds].sort())
+    await transaction.$queryRaw`
+      SELECT "id" FROM "WatchlistPerson"
+      WHERE "id" = ${personId}::uuid AND "userId" = ${userId}::uuid
+      FOR UPDATE
+    `;
+  for (const walletId of [...input.walletIds].sort())
+    await transaction.$queryRaw`
+      SELECT "id" FROM "WatchlistWallet"
+      WHERE "id" = ${walletId}::uuid AND "userId" = ${userId}::uuid
+      FOR UPDATE
+    `;
+  for (const coinId of [...input.coinIds].sort())
+    await transaction.$queryRaw`
+      SELECT "id" FROM "WatchedCoin"
+      WHERE "id" = ${coinId}::uuid AND "userId" = ${userId}::uuid
+      FOR UPDATE
+    `;
+}
+
 function sendNotFound(reply: FastifyReply, requestId: string) {
   return reply.status(404).send({
     error: { code: 'NOT_FOUND', message: 'Combo not found.', requestId },
@@ -265,6 +290,7 @@ export function registerComboRoutes(
     try {
       const combo = await prisma.$transaction(
         async (transaction) => {
+          await lockComboResources(transaction, user.id, input);
           const selection = await validateOwnedSelection(
             transaction,
             user.id,
@@ -282,7 +308,6 @@ export function registerComboRoutes(
           await writeMembers(transaction, created.id, user.id, input);
           return { kind: 'created' as const, combo: created };
         },
-        { isolationLevel: 'Serializable' },
       );
       if (combo.kind === 'not-found') return sendNotFound(reply, request.id);
       if (combo.kind === 'overlap')
@@ -314,11 +339,17 @@ export function registerComboRoutes(
       try {
         const result = await prisma.$transaction(
           async (transaction) => {
+            await transaction.$queryRaw`
+              SELECT "id" FROM "ComboWatchlist"
+              WHERE "id" = ${comboId}::uuid AND "userId" = ${user.id}::uuid
+              FOR UPDATE
+            `;
             const existing = await transaction.comboWatchlist.findFirst({
               where: { id: comboId, userId: user.id },
               select: { id: true },
             });
             if (!existing) return { kind: 'not-found' as const };
+            await lockComboResources(transaction, user.id, input);
             const selection = await validateOwnedSelection(
               transaction,
               user.id,
@@ -354,7 +385,6 @@ export function registerComboRoutes(
             await writeMembers(transaction, comboId, user.id, input);
             return { kind: 'updated' as const };
           },
-          { isolationLevel: 'Serializable' },
         );
         if (result.kind === 'not-found') return sendNotFound(reply, request.id);
         if (result.kind === 'overlap')

@@ -6,6 +6,7 @@ import {
   type ComboEvaluationCoin,
   type ComboNetwork,
 } from './evaluation.js';
+import { enqueueEnabledChannels } from '../delivery/outbox.js';
 
 type Transaction = Prisma.TransactionClient;
 
@@ -391,6 +392,25 @@ export async function evaluateCombosForObservation(
         await transaction.comboEvent.createMany({
           data: events,
           skipDuplicates: true,
+        });
+      for (const event of events)
+        await enqueueEnabledChannels(transaction, {
+          userId: combo.userId,
+          sourceType: 'combo_event',
+          sourceId: combo.id,
+          eventKey: `combo:${combo.id}:${event.sourceKey}`,
+          emailEnabled: combo.emailEnabled,
+          telegramEnabled: combo.telegramEnabled,
+          payload: {
+            template: 'combo_event',
+            comboId: combo.id,
+            comboName: combo.name,
+            eventType: event.type,
+            occurredAt: event.occurredAt
+              ? new Date(event.occurredAt).toISOString()
+              : null,
+            details: event.payload,
+          },
         });
       await transaction.comboWatchlist.update({
         where: { id: combo.id },

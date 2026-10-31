@@ -20,6 +20,8 @@ import { registerWatchlistRoutes } from './routes/watchlist.js';
 import { registerWatchlistCatalogRoutes } from './routes/watchlist-catalog.js';
 import { registerChainMonitoringRoutes } from './routes/chain-monitoring.js';
 import { registerComboRoutes } from './routes/combos.js';
+import { registerTelegramRoutes } from './routes/telegram.js';
+import { registerDeliveryRoutes } from './routes/delivery.js';
 import { registerAlertRoutes } from './routes/alerts.js';
 import { registerSyncRoutes } from './routes/sync.js';
 import { registerDataRoutes } from './routes/data.js';
@@ -47,7 +49,10 @@ export async function createApiApp(
       process.env.BITQUERY_API_TOKEN ||
       process.env.HELIUS_API_KEY ||
       process.env.SOLANA_RPC_URL ||
-      process.env.ROBINHOOD_RPC_URL) &&
+      process.env.ROBINHOOD_RPC_URL ||
+      process.env.EMAIL_DELIVERY_ENDPOINT ||
+      process.env.EMAIL_DELIVERY_TOKEN ||
+      process.env.TELEGRAM_BOT_TOKEN) &&
     !process.env.API_ACCESS_TOKEN
   ) {
     throw new Error(
@@ -69,6 +74,9 @@ export async function createApiApp(
           'req.body.passwordHash',
           'req.body.token',
           'req.body.apiKey',
+          'req.body.startToken',
+          'req.body.chatId',
+          'req.body.telegramUserId',
         ],
         censor: '[REDACTED]',
       },
@@ -270,6 +278,8 @@ export async function createApiApp(
   );
   registerChainMonitoringRoutes(app, database);
   registerComboRoutes(app, database);
+  registerTelegramRoutes(app, database);
+  registerDeliveryRoutes(app, database);
   registerAlertRoutes(app, database);
   registerSyncRoutes(app, database);
   registerDataRoutes(app, database);

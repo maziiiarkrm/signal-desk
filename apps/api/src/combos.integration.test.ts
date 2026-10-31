@@ -52,6 +52,7 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       return {
         cookie: String(response.headers['set-cookie']).split(';')[0]!,
         csrf: response.json().csrfToken as string,
+        userId: response.json().data.user.id as string,
       };
     };
     const userA = await register(emailA);
@@ -142,6 +143,20 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       holderThresholdMode: 'any',
       coinThresholdMode: 'all',
     });
+    const holderDeliveryPreference = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/delivery/holders/person/${personId}`,
+      headers: headers(userA),
+      payload: { emailEnabled: true },
+    });
+    expect(holderDeliveryPreference.statusCode).toBe(200);
+    const comboDeliveryPreference = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/watchlist/combos/${comboId}/delivery`,
+      headers: headers(userA),
+      payload: { emailEnabled: true },
+    });
+    expect(comboDeliveryPreference.statusCode).toBe(200);
 
     const workerHeaders = {
       'x-worker-token': process.env.WORKER_INGEST_TOKEN!,
@@ -151,7 +166,7 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       walletAddress: string,
       observedAt: Date,
       quantity: string | null,
-      trade?: boolean,
+      trade?: boolean | 'buy' | 'sell',
       holdingsStatus = 'supported',
     ) =>
       app!.inject({
@@ -170,12 +185,12 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
           trades: trade
             ? [
                 {
-                  externalId: `combo:${suffix}:buy`,
-                  providerTradeId: `combo:${suffix}:buy`,
-                  transactionId: `combo:${suffix}:tx`,
+                  externalId: `combo:${suffix}:${typeof trade === 'string' ? trade : 'buy'}`,
+                  providerTradeId: `combo:${suffix}:${typeof trade === 'string' ? trade : 'buy'}`,
+                  transactionId: `combo:${suffix}:tx:${typeof trade === 'string' ? trade : 'buy'}`,
                   eventIndex: 0,
                   tokenAddress: coinAddress,
-                  side: 'buy',
+                  side: typeof trade === 'string' ? trade : 'buy',
                   amount: '1',
                   tradedAt: observedAt.toISOString(),
                 },
@@ -221,13 +236,31 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
     expect(
       await db.comboEvent.count({ where: { comboId, type: 'activity' } }),
     ).toBe(1);
+    expect(
+      await db.alert.count({ where: { userId: userA.userId, platform: 'onchain' } }),
+    ).toBe(1);
+    const holderDeliveries = await db.deliveryOutbox.findMany({
+        where: { userId: userA.userId, sourceType: 'holder_activity' },
+      select: { channel: true, eventKey: true, sourceId: true },
+    });
+    expect(holderDeliveries.map((delivery) => delivery.channel).sort()).toEqual([
+      'email',
+    ]);
+    expect(holderDeliveries.every((delivery) => delivery.sourceId === personId)).toBe(
+      true,
+    );
+    expect(
+      await db.deliveryOutbox.count({
+        where: { userId: userA.userId, sourceType: 'combo_event' },
+      }),
+    ).toBeGreaterThanOrEqual(2);
     await ingest(personWalletAddress, activeTradeAt, '1.25', true);
     expect(
       await db.comboEvent.count({ where: { comboId, type: 'activity' } }),
     ).toBe(1);
 
     const saleAt = new Date(firstObservationAt.getTime() + 4);
-    const deactivatingSale = await ingest(personWalletAddress, saleAt, null);
+    const deactivatingSale = await ingest(personWalletAddress, saleAt, null, 'sell');
     expect(deactivatingSale.statusCode).toBe(200);
     expect(
       await db.comboWatchlist.findUnique({ where: { id: comboId } }),
@@ -235,8 +268,33 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
     expect(
       await db.comboEvent.count({ where: { comboId, type: 'deactivated' } }),
     ).toBe(1);
-    await ingest(personWalletAddress, saleAt, null);
+    expect(
+      await db.deliveryOutbox.count({
+        where: {
+          userId: userA.userId,
+          sourceType: 'combo_event',
+          eventKey: { contains: 'deactivated' },
+        },
+      }),
+    ).toBe(1);
+    expect(
+      await db.alert.count({ where: { userId: userA.userId, platform: 'onchain' } }),
+    ).toBe(2);
+    expect(
+      await db.deliveryOutbox.count({
+        where: { userId: userA.userId, sourceType: 'holder_activity' },
+      }),
+    ).toBe(2);
+    await ingest(personWalletAddress, saleAt, null, 'sell');
     expect(await db.comboEvent.count({ where: { comboId } })).toBe(3);
+    expect(
+      await db.alert.count({ where: { userId: userA.userId, platform: 'onchain' } }),
+    ).toBe(2);
+    expect(
+      await db.deliveryOutbox.count({
+        where: { userId: userA.userId, sourceType: 'holder_activity' },
+      }),
+    ).toBe(2);
 
     const reactivationAt = new Date(firstObservationAt.getTime() + 6);
     await ingest(personWalletAddress, reactivationAt, '1.25');

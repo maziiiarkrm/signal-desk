@@ -20,6 +20,10 @@ The app currently has in-app alerts only. V1 requires email and optional Telegra
 - **Use an app-managed Telegram bot.** Keep the bot token in server configuration and link users through a short-lived, single-use challenge. User-owned bot tokens were rejected to avoid collecting and storing credentials.
 - **Use per-holder and per-combo preferences.** This preserves independent control for the two alert categories, as requested. Telegram linking is user-level; delivery opt-in is category/resource-level.
 - **Persist an outbox before sending.** Sending only after the source event commits avoids losing messages on worker restart. Unique event/user/channel keys and bounded retries prevent duplicate delivery.
+- **Keep email provider-neutral until deployment selection.** Define and test an `EmailSender` adapter contract and report delivery as unconfigured until an operator selects a provider, verifies sender setup/terms, and supplies server credentials. Do not send through an implicit or user-supplied provider.
+- **Require verified account email.** Send a single-use, expiring verification link; changing an account email clears its verified state and requires verification of the new address before alert delivery resumes.
+- **Limit Telegram linking to private chats.** The app bot associates a one-time deep-link challenge with the user's private chat; reject group/channel chats and never return the chat identifier to the browser.
+- **Bound delivery retries.** Retry explicit transient failures with exponential backoff and a maximum attempt count. Keep permanent failures and ambiguous send timeouts visible rather than retrying indefinitely.
 - **Keep in-app history.** External delivery complements rather than replaces the current alert experience.
 
 ## Risks / Trade-offs
@@ -35,8 +39,9 @@ The app currently has in-app alerts only. V1 requires email and optional Telegra
 - Keep delivery disabled until server credentials/provider setup and user preferences are ready.
 - Deploy outbox processing before enabling email/Telegram toggles. Roll back by disabling external sends while retaining in-app history and pending records.
 
-## Open Questions
+## Resolved Decisions and Deployment Gates
 
-- Which email delivery provider and sender setup should V1 use?
-- Does email require verified account addresses, and what is the reverification flow?
-- Which Telegram chat types are allowed in V1, and what exact link flow/API constraints apply?
+- Implement a provider-neutral email transport now; production provider, sender/domain, plan, and commercial terms remain a deployment gate before live sending.
+- Verify account email with a single-use one-hour token. Address changes require the current password, reset verification immediately, and send a new verification link.
+- Telegram V1 linking accepts private chats only, using a ten-minute single-use deep-link challenge. The app's bot username/token are server configuration, never user input.
+- Configure an approved app-managed Telegram bot username/token before enabling live Telegram linking or delivery.

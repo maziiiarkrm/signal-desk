@@ -37,20 +37,54 @@ enum ComboEventType {
   deactivated
 }
 
+enum DeliveryChannel {
+  email
+  telegram
+}
+
+enum DeliverySourceType {
+  holder_activity
+  combo_event
+  email_verification
+}
+
+enum DeliveryStatus {
+  pending
+  processing
+  delivered
+  blocked
+  failed
+}
+
+enum DeliveryAttemptStatus {
+  processing
+  delivered
+  retryable_failure
+  permanent_failure
+  blocked
+}
+
 model User {
-  id               String            @id @default(uuid()) @db.Uuid
-  email            String            @unique @db.VarChar(320)
-  passwordHash     String            @db.VarChar(255)
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
-  sessions         UserSession[]
-  watchlistEntries WatchlistEntry[]
-  watchlistPeople  WatchlistPerson[]
-  watchlistWallets WatchlistWallet[]
-  watchedCoins     WatchedCoin[]
-  alertPreferences AlertPreference?
-  alerts           Alert[]
-  comboWatchlists  ComboWatchlist[]
+  id                        String                       @id @default(uuid()) @db.Uuid
+  email                     String                       @unique @db.VarChar(320)
+  emailVerifiedAt           DateTime?
+  passwordHash              String                       @db.VarChar(255)
+  createdAt                 DateTime                     @default(now())
+  updatedAt                 DateTime                     @updatedAt
+  sessions                  UserSession[]
+  watchlistEntries          WatchlistEntry[]
+  watchlistPeople           WatchlistPerson[]
+  watchlistWallets          WatchlistWallet[]
+  watchedCoins              WatchedCoin[]
+  alertPreferences          AlertPreference?
+  alerts                    Alert[]
+  comboWatchlists           ComboWatchlist[]
+  emailChallenges           EmailVerificationChallenge[]
+  telegramAccount           TelegramAccount?
+  telegramChallenges        TelegramLinkChallenge[]
+  personDeliveryPreferences PersonDeliveryPreference[]
+  walletDeliveryPreferences WalletDeliveryPreference[]
+  deliveryOutbox            DeliveryOutbox[]
 }
 
 model UserSession {
@@ -211,15 +245,16 @@ model WatchlistEntry {
 }
 
 model WatchlistPerson {
-  id               String              @id @default(uuid()) @db.Uuid
-  userId           String              @db.Uuid
-  name             String              @db.VarChar(64)
-  normalizedName   String              @db.VarChar(64)
-  createdAt        DateTime            @default(now())
-  updatedAt        DateTime            @updatedAt
-  user             User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  wallets          WatchlistWallet[]
-  comboMemberships ComboPersonMember[]
+  id                  String                     @id @default(uuid()) @db.Uuid
+  userId              String                     @db.Uuid
+  name                String                     @db.VarChar(64)
+  normalizedName      String                     @db.VarChar(64)
+  createdAt           DateTime                   @default(now())
+  updatedAt           DateTime                   @updatedAt
+  user                User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallets             WatchlistWallet[]
+  comboMemberships    ComboPersonMember[]
+  deliveryPreferences PersonDeliveryPreference[]
 
   @@unique([id, userId])
   @@unique([userId, normalizedName])
@@ -227,18 +262,19 @@ model WatchlistPerson {
 }
 
 model WatchlistWallet {
-  id                String              @id @default(uuid()) @db.Uuid
-  userId            String              @db.Uuid
-  network           WatchlistNetwork
-  address           String              @db.VarChar(128)
-  normalizedAddress String              @db.VarChar(128)
-  label             String?             @db.VarChar(64)
-  personId          String?             @db.Uuid
-  createdAt         DateTime            @default(now())
-  updatedAt         DateTime            @updatedAt
-  user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  person            WatchlistPerson?    @relation(fields: [personId, userId], references: [id, userId], onDelete: Restrict)
-  comboMemberships  ComboWalletMember[]
+  id                  String                     @id @default(uuid()) @db.Uuid
+  userId              String                     @db.Uuid
+  network             WatchlistNetwork
+  address             String                     @db.VarChar(128)
+  normalizedAddress   String                     @db.VarChar(128)
+  label               String?                    @db.VarChar(64)
+  personId            String?                    @db.Uuid
+  createdAt           DateTime                   @default(now())
+  updatedAt           DateTime                   @updatedAt
+  user                User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  person              WatchlistPerson?           @relation(fields: [personId, userId], references: [id, userId], onDelete: Restrict)
+  comboMemberships    ComboWalletMember[]
+  deliveryPreferences WalletDeliveryPreference[]
 
   @@unique([id, userId])
   @@unique([userId, network, normalizedAddress])
@@ -298,6 +334,8 @@ model ComboWatchlist {
   holderThresholdK       Int?
   coinThresholdMode      ComboThresholdMode    @default(any)
   coinThresholdK         Int?
+  emailEnabled           Boolean               @default(false)
+  telegramEnabled        Boolean               @default(false)
   isActive               Boolean               @default(false)
   everActivated          Boolean               @default(false)
   evaluationStatus       ComboEvaluationStatus @default(indeterminate)
@@ -381,6 +419,109 @@ model ComboSourceReceipt {
 
   @@unique([comboId, sourceKey])
   @@index([userId, comboId, receivedAt])
+}
+
+model PersonDeliveryPreference {
+  userId          String          @db.Uuid
+  personId        String          @db.Uuid
+  emailEnabled    Boolean         @default(false)
+  telegramEnabled Boolean         @default(false)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  person          WatchlistPerson @relation(fields: [personId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@id([userId, personId])
+}
+
+model WalletDeliveryPreference {
+  userId          String          @db.Uuid
+  walletId        String          @db.Uuid
+  emailEnabled    Boolean         @default(false)
+  telegramEnabled Boolean         @default(false)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet          WatchlistWallet @relation(fields: [walletId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@id([userId, walletId])
+}
+
+model EmailVerificationChallenge {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  email      String    @db.VarChar(320)
+  tokenHash  String    @unique @db.Char(64)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, email, expiresAt])
+}
+
+model TelegramAccount {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @unique @db.Uuid
+  telegramUserId String   @unique @db.VarChar(64)
+  chatId         String   @unique @db.VarChar(64)
+  username       String?  @db.VarChar(64)
+  linkedAt       DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model TelegramLinkChallenge {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique @db.Char(64)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model DeliveryOutbox {
+  id                String             @id @default(uuid()) @db.Uuid
+  userId            String             @db.Uuid
+  channel           DeliveryChannel
+  sourceType        DeliverySourceType
+  sourceId          String?            @db.VarChar(191)
+  eventKey          String             @db.VarChar(191)
+  payload           Json
+  status            DeliveryStatus     @default(pending)
+  attemptCount      Int                @default(0)
+  nextAttemptAt     DateTime           @default(now())
+  leaseExpiresAt    DateTime?
+  lastAttemptAt     DateTime?
+  deliveredAt       DateTime?
+  lastErrorCode     String?            @db.VarChar(64)
+  providerMessageId String?            @db.VarChar(191)
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  attempts          DeliveryAttempt[]
+
+  @@unique([userId, channel, eventKey])
+  @@index([status, nextAttemptAt, createdAt])
+  @@index([userId, createdAt])
+}
+
+model DeliveryAttempt {
+  id                String                @id @default(uuid()) @db.Uuid
+  outboxId          String                @db.Uuid
+  attemptNumber     Int
+  status            DeliveryAttemptStatus
+  errorCode         String?               @db.VarChar(64)
+  providerMessageId String?               @db.VarChar(191)
+  startedAt         DateTime              @default(now())
+  finishedAt        DateTime?
+  outbox            DeliveryOutbox        @relation(fields: [outboxId], references: [id], onDelete: Cascade)
+
+  @@unique([outboxId, attemptNumber])
+  @@index([outboxId, startedAt])
 }
 
 model AlertPreference {

@@ -31,6 +31,18 @@ The system MUST deliver enabled combo events to the user's verified account emai
 - THEN the system does not claim successful delivery
 - AND records an actionable pending/failed status without losing the event
 
+#### Scenario: Account email is not yet verified
+
+- WHEN email is enabled but the account address has not been verified
+- THEN external email delivery is withheld and its status is shown as awaiting verification
+- AND in-app event history remains available
+
+#### Scenario: Account email changes
+
+- WHEN an authenticated user changes their account email address
+- THEN the new address is marked unverified until its single-use verification link is completed
+- AND email alert delivery to the new address remains withheld in the meantime
+
 ### Requirement: Telegram uses an app-managed bot
 
 The system MUST support linking a user's Telegram destination through an app-managed bot. The system MUST NOT ask users for bot tokens. Bot credentials MUST remain server-side and MUST be redacted from logs.
@@ -39,6 +51,11 @@ The system MUST support linking a user's Telegram destination through an app-man
 
 - WHEN an authenticated user completes a valid, unexpired, single-use Telegram link challenge
 - THEN the Telegram destination is linked only to that user
+
+#### Scenario: Reject group or channel linking
+
+- WHEN a Telegram challenge is used from a group or channel
+- THEN the system rejects the link and stores no group/channel destination
 
 #### Scenario: Reject an invalid challenge
 

@@ -184,11 +184,24 @@ export function registerWatchlistCatalogRoutes(
       try {
         const deleted = await prisma.$transaction(
           async (transaction) => {
+            await transaction.$queryRaw`
+              SELECT "id" FROM "WatchlistPerson"
+              WHERE "id" = ${personId}::uuid AND "userId" = ${user.id}::uuid
+              FOR UPDATE
+            `;
             const person = await transaction.watchlistPerson.findFirst({
               where: { id: personId, userId: user.id },
               include: { wallets: { select: { id: true } } },
             });
             if (!person) return false;
+            for (const wallet of [...person.wallets].sort((left, right) =>
+              left.id.localeCompare(right.id),
+            ))
+              await transaction.$queryRaw`
+                SELECT "id" FROM "WatchlistWallet"
+                WHERE "id" = ${wallet.id}::uuid AND "userId" = ${user.id}::uuid
+                FOR UPDATE
+              `;
             const selectedInCombo =
               await transaction.comboPersonMember.findFirst({
                 where: { userId: user.id, personId },
@@ -217,7 +230,6 @@ export function registerWatchlistCatalogRoutes(
             });
             return true;
           },
-          { isolationLevel: 'Serializable' },
         );
         if (!deleted) return sendNotFound(reply, request.id);
         return reply.status(204).send();
@@ -314,8 +326,28 @@ export function registerWatchlistCatalogRoutes(
         });
         if (!person) return sendNotFound(reply, request.id);
         try {
-          const updated = await prisma.$transaction(
+          const result = await prisma.$transaction(
             async (transaction) => {
+              await transaction.$queryRaw`
+                SELECT "id" FROM "WatchlistPerson"
+                WHERE "id" = ${person.id}::uuid AND "userId" = ${user.id}::uuid
+                FOR UPDATE
+              `;
+              await transaction.$queryRaw`
+                SELECT "id" FROM "WatchlistWallet"
+                WHERE "id" = ${wallet.id}::uuid AND "userId" = ${user.id}::uuid
+                FOR UPDATE
+              `;
+              const currentWallet = await transaction.watchlistWallet.findFirst({
+                where: { id: wallet.id, userId: user.id },
+                select: { id: true },
+              });
+              const currentPerson = await transaction.watchlistPerson.findFirst({
+                where: { id: person.id, userId: user.id },
+                select: { id: true },
+              });
+              if (!currentWallet || !currentPerson)
+                return { kind: 'not-found' as const };
               const overlap = await transaction.comboPersonMember.findFirst({
                 where: {
                   userId: user.id,
@@ -324,15 +356,25 @@ export function registerWatchlistCatalogRoutes(
                 },
                 select: { comboId: true },
               });
-              if (overlap) return null;
-              return transaction.watchlistWallet.update({
+              if (overlap) return { kind: 'overlap' as const };
+              const updated = await transaction.watchlistWallet.update({
                 where: { id: wallet.id },
                 data: { personId: person.id, label: null },
               });
+              await transaction.comboWatchlist.updateMany({
+                where: { userId: user.id, people: { some: { personId: person.id } } },
+                data: {
+                  evaluationStatus: 'indeterminate',
+                  evaluationError: 'HOLDER_MEMBERSHIP_CHANGED',
+                  lastEvaluatedAt: new Date(),
+                  lastFreshObservationAt: null,
+                },
+              });
+              return { kind: 'updated' as const, wallet: updated };
             },
-            { isolationLevel: 'Serializable' },
           );
-          if (!updated)
+          if (result.kind === 'not-found') return sendNotFound(reply, request.id);
+          if (result.kind === 'overlap')
             return reply.status(409).send({
               error: {
                 code: 'COMBO_HOLDER_OVERLAP',
@@ -341,8 +383,7 @@ export function registerWatchlistCatalogRoutes(
                 requestId: request.id,
               },
             });
-          await invalidatePersonCombos(prisma, user.id, person.id);
-          return { data: updated };
+          return { data: result.wallet };
         } catch (error) {
           if (isUniqueConstraintError(error))
             return sendConflict(
@@ -400,6 +441,11 @@ export function registerWatchlistCatalogRoutes(
       const walletId = personIdSchema.parse(request.params.walletId);
       const deleted = await prisma.$transaction(
         async (transaction) => {
+          await transaction.$queryRaw`
+            SELECT "id" FROM "WatchlistWallet"
+            WHERE "id" = ${walletId}::uuid AND "userId" = ${user.id}::uuid
+            FOR UPDATE
+          `;
           const wallet = await transaction.watchlistWallet.findFirst({
             where: { id: walletId, userId: user.id },
             select: { id: true, personId: true },
@@ -415,7 +461,6 @@ export function registerWatchlistCatalogRoutes(
           await transaction.watchlistWallet.delete({ where: { id: walletId } });
           return { kind: 'deleted' as const, personId: wallet.personId };
         },
-        { isolationLevel: 'Serializable' },
       );
       if (deleted.kind === 'not-found') return sendNotFound(reply, request.id);
       if (deleted.kind === 'in-use')

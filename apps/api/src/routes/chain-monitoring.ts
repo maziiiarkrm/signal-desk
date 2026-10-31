@@ -7,6 +7,7 @@ import {
 import { requireUser } from '../auth.js';
 import { hasValidWorkerToken } from '../security.js';
 import { evaluateCombosForObservation } from '../combos/persisted-evaluator.js';
+import { recordHolderActivity } from '../delivery/holder-activity.js';
 
 function unauthorizedWorker(reply: FastifyReply) {
   return reply.status(401).send({
@@ -149,7 +150,16 @@ export function registerChainMonitoringRoutes(
           network: observation.network,
           normalizedAddress: normalizedWalletAddress,
         },
-        select: { userId: true },
+        select: {
+          id: true,
+          userId: true,
+          network: true,
+          address: true,
+          normalizedAddress: true,
+          label: true,
+          personId: true,
+          person: { select: { name: true } },
+        },
       });
       if (!trackedWallets.length)
         return reply.status(400).send({
@@ -177,7 +187,16 @@ export function registerChainMonitoringRoutes(
               network: observation.network,
               normalizedAddress: { in: normalizedTokenAddresses },
             },
-            select: { normalizedAddress: true },
+            select: {
+              id: true,
+              userId: true,
+              network: true,
+              address: true,
+              normalizedAddress: true,
+              alias: true,
+              metadataName: true,
+              metadataSymbol: true,
+            },
           })
         : [];
       const allTrackedCoins = trackedWallets.length
@@ -264,6 +283,26 @@ export function registerChainMonitoringRoutes(
               skipDuplicates: true,
             })
           : { count: 0 };
+        const holderAlertsWritten = ['supported', 'partial'].includes(
+          observation.capabilities.trades,
+        )
+          ? await recordHolderActivity(transaction, {
+              wallets: trackedWallets,
+              coins: trackedCoins,
+              trades: observation.trades.map((trade) => ({
+                network: observation.network,
+                tokenAddress: normalizeWatchlistAddress(
+                  observation.network,
+                  trade.tokenAddress,
+                ),
+                externalId: trade.externalId,
+                side: trade.side,
+                amount: trade.amount,
+                tradedAt: new Date(trade.tradedAt),
+                tokenSymbol: trade.tokenSymbol ?? null,
+              })),
+            })
+          : 0;
 
         const holdingRows = observation.holdings.map((holding) => ({
           network: observation.network,
@@ -414,6 +453,7 @@ export function registerChainMonitoringRoutes(
         return {
           walletId: wallet.id,
           tradesWritten: insertedTrades.count,
+          holderAlertsWritten,
           holdingsWritten: insertedSnapshots.count,
           combosEvaluated,
         };
