@@ -130,7 +130,7 @@ describe('unified research lookup', () => {
     expect(screen.getByRole('button', { name: /^Pump.fun/ }).hasAttribute('disabled')).toBe(true);
     expect(screen.getByRole('textbox', { name: 'Search FOMO trader handle' }).hasAttribute('disabled')).toBe(true);
     expect(screen.getByRole('button', { name: 'Search' }).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByText('Trader profile search is temporarily unavailable.')).toBeTruthy();
+    expect(screen.getByText('Trader profile search is coming soon.')).toBeTruthy();
   });
 
   it('explains that saving a wallet requires signing in rather than reporting a database failure', async () => {

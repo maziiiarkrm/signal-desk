@@ -272,7 +272,7 @@ export function ResearchWorkspace({
                           </button>
                         </form>
                         <p className="lookup-unavailable-note" role="status">
-                          Trader profile search is temporarily unavailable.
+                          Trader profile search is coming soon.
                         </p>
                       </>
                     ) : (
