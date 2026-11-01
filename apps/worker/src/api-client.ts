@@ -30,9 +30,11 @@ const chainMonitoringResourcesSchema = z.object({
   }),
 });
 
-const apiBase = (
-  process.env.API_INTERNAL_URL ?? 'http://localhost:4000'
-).replace(/\/$/, '');
+const apiBaseUrl = new URL(
+  process.env.API_INTERNAL_URL ?? 'http://127.0.0.1:4000',
+);
+if (apiBaseUrl.hostname === 'localhost') apiBaseUrl.hostname = '127.0.0.1';
+const apiBase = apiBaseUrl.toString().replace(/\/$/, '');
 
 const watchedEntrySchema = z.object({
   subject: z.string(),

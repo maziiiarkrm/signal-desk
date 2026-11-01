@@ -4,9 +4,11 @@ type RouteContext = { params: Promise<{ path: string[] }> };
 
 async function proxy(request: NextRequest, context: RouteContext) {
   const { path } = await context.params;
-  const base = (
-    process.env.API_INTERNAL_URL ?? 'http://localhost:4000'
-  ).replace(/\/$/, '');
+  const apiBase = new URL(
+    process.env.API_INTERNAL_URL ?? 'http://127.0.0.1:4000',
+  );
+  if (apiBase.hostname === 'localhost') apiBase.hostname = '127.0.0.1';
+  const base = apiBase.toString().replace(/\/$/, '');
   const target = `${base}/${path.map(encodeURIComponent).join('/')}${request.nextUrl.search}`;
   const headers = new Headers();
   const contentType = request.headers.get('content-type');
@@ -23,12 +25,26 @@ async function proxy(request: NextRequest, context: RouteContext) {
   const body = ['GET', 'HEAD'].includes(request.method)
     ? undefined
     : await request.arrayBuffer();
-  const upstream = await fetch(target, {
-    method: request.method,
-    headers,
-    body,
-    cache: 'no-store',
-  });
+  let upstream: Response;
+  try {
+    upstream = await fetch(target, {
+      method: request.method,
+      headers,
+      body,
+      cache: 'no-store',
+    });
+  } catch {
+    return Response.json(
+      {
+        error: {
+          code: 'API_UNAVAILABLE',
+          message:
+            'The API service is unavailable. Check API_INTERNAL_URL and that the API is running.',
+        },
+      },
+      { status: 502, headers: { 'cache-control': 'no-store' } },
+    );
+  }
   const responseHeaders = new Headers();
   const upstreamType = upstream.headers.get('content-type');
   if (upstreamType) responseHeaders.set('content-type', upstreamType);
