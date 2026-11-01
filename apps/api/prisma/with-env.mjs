@@ -28,6 +28,22 @@ const commandArgs =
         : [command, ...args];
 if (isDatabaseTest) process.env.RUN_DB_INTEGRATION = 'true';
 if (isProviderIntegration) process.env.RUN_PROVIDER_INTEGRATION = 'true';
+if (isDatabaseTest) {
+  // Database integration tests inject requests directly and do not use the web proxy token.
+  process.env.API_ACCESS_TOKEN = '';
+  for (const name of [
+    'FOMO_API_KEY',
+    'X_API_BEARER_TOKEN',
+    'BITQUERY_API_TOKEN',
+    'HELIUS_API_KEY',
+    'SOLANA_RPC_URL',
+    'ROBINHOOD_RPC_URL',
+    'EMAIL_DELIVERY_ENDPOINT',
+    'EMAIL_DELIVERY_TOKEN',
+    'TELEGRAM_BOT_TOKEN',
+  ])
+    process.env[name] = '';
+}
 const result = spawnSync(executable, commandArgs, {
   cwd: apiDirectory,
   env: process.env,

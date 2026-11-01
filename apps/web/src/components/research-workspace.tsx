@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import React from 'react';
-import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useId, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   Activity,
   Bell,
@@ -97,9 +97,8 @@ export function ResearchWorkspace({
   const [search, setSearch] = useState(identifier ?? '');
   const [searchError, setSearchError] = useState('');
   const [lookupMode, setLookupMode] = useState<'trader' | 'wallet'>(
-    initialLookupMode ?? 'trader',
+    initialLookupMode ?? 'wallet',
   );
-  const [selectedProvider, setSelectedProvider] = useState<'fomo' | 'pumpfun'>('fomo');
   const [selectedWalletChain, setSelectedWalletChain] = useState<'svm' | 'evm'>(
     walletChain ?? (identifier?.startsWith('0x') ? 'evm' : 'svm'),
   );
@@ -108,12 +107,6 @@ export function ResearchWorkspace({
     payload?: unknown;
     error?: string;
   }>({ status: 'idle' });
-  const [searchResults, setSearchResults] = useState<{
-    status: 'idle' | 'loading' | 'ready' | 'error';
-    payload?: unknown;
-    error?: string;
-  }>({ status: 'idle' });
-  const searchController = useRef<AbortController | null>(null);
   const details = sections[section];
   const isSearchView = ['discover', 'trader', 'wallet'].includes(section);
   const endpoint =
@@ -155,9 +148,9 @@ export function ResearchWorkspace({
       });
     return () => controller.abort();
   }, [endpoint]);
-  useEffect(() => () => searchController.current?.abort(), []);
   function submitSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (section === 'discover' && lookupMode === 'trader') return;
     const value = search.trim().replace(/^@/, '');
     if (!value) {
       setSearchError(
@@ -165,47 +158,6 @@ export function ResearchWorkspace({
           ? 'Enter a wallet address.'
           : 'Enter a trader search term.',
       );
-      return;
-    }
-    if (section === 'discover' && lookupMode === 'trader') {
-      if (value.length > 100) {
-        setSearchError('Search terms must be 100 characters or fewer.');
-        return;
-      }
-      setSearchError('');
-      searchController.current?.abort();
-      const controller = new AbortController();
-      searchController.current = controller;
-      setSearchResults({ status: 'loading' });
-      fetch('/backend/api/v1/traders/search', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ query: value, platform: selectedProvider }),
-        signal: controller.signal,
-      })
-        .then(async (response) => {
-          const payload: unknown = await response.json();
-          if (!response.ok)
-            throw new Error(
-              isRecord(payload) &&
-              isRecord(payload.error) &&
-              typeof payload.error.message === 'string'
-                ? payload.error.message
-                : `Search failed (${response.status})`,
-            );
-          return payload;
-        })
-        .then((payload) => {
-          if (!controller.signal.aborted) setSearchResults({ status: 'ready', payload });
-        })
-        .catch((error: unknown) => {
-          if (!controller.signal.aborted) {
-            setSearchResults({
-              status: 'error',
-              error: error instanceof Error ? error.message : 'Search failed',
-            });
-          }
-        });
       return;
     }
     const isBase58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value);
@@ -240,6 +192,15 @@ export function ResearchWorkspace({
     }
     router.push(`/traders/${encodeURIComponent(value)}`);
   }
+  function selectLookupMode(mode: 'trader' | 'wallet') {
+    if (section === 'wallet') {
+      if (mode === 'trader') router.push('/discover?mode=trader');
+      return;
+    }
+    setLookupMode(mode);
+    setSearch('');
+    setSearchError('');
+  }
   return (
     <section className="main-area">
       <header className="topbar">
@@ -273,65 +234,22 @@ export function ResearchWorkspace({
               {isSearchView && (
                 section === 'discover' ? (
                   <div className="discover-search-card panel">
-                    <div
-                      className="provider-tabs lookup-mode-tabs"
-                      role="group"
-                      aria-label="Search by"
-                    >
-                      <button
-                        type="button"
-                        className={`provider-tab${lookupMode === 'trader' ? ' active' : ''}`}
-                        aria-pressed={lookupMode === 'trader'}
-                        onClick={() => {
-                          searchController.current?.abort();
-                          setLookupMode('trader');
-                          setSearch('');
-                          setSearchError('');
-                          setSearchResults({ status: 'idle' });
-                        }}
-                      >
-                        Trader profile
-                      </button>
-                      <button
-                        type="button"
-                        className={`provider-tab${lookupMode === 'wallet' ? ' active' : ''}`}
-                        aria-pressed={lookupMode === 'wallet'}
-                        onClick={() => {
-                          searchController.current?.abort();
-                          setLookupMode('wallet');
-                          setSearch('');
-                          setSearchError('');
-                          setSearchResults({ status: 'idle' });
-                        }}
-                      >
-                        Wallet address
-                      </button>
-                    </div>
+                    <LookupModeTabs selected={lookupMode} onSelect={selectLookupMode} />
                     {lookupMode === 'trader' ? (
                       <>
                         <div className="provider-tabs source-tabs">
                           <button
                             type="button"
-                            className={`provider-tab${selectedProvider === 'fomo' ? ' active' : ''}`}
-                            onClick={() => {
-                              searchController.current?.abort();
-                              setSelectedProvider('fomo');
-                              setSearchResults({ status: 'idle' });
-                              setSearchError('');
-                            }}
+                            className="provider-tab active"
+                            disabled
                           >
                             <img src="/fomo-logo.png" alt="" className="provider-tab-logo" />
                             FOMO
                           </button>
                           <button
                             type="button"
-                            className={`provider-tab${selectedProvider === 'pumpfun' ? ' active' : ''}`}
-                            onClick={() => {
-                              searchController.current?.abort();
-                              setSelectedProvider('pumpfun');
-                              setSearchResults({ status: 'idle' });
-                              setSearchError('');
-                            }}
+                            className="provider-tab"
+                            disabled
                           >
                             <img src="/pumpfun-logo.png" alt="" className="provider-tab-logo" />
                             Pump.fun
@@ -340,21 +258,22 @@ export function ResearchWorkspace({
                         <form className="discover-search-form" onSubmit={submitSearch}>
                           <Search size={16} />
                           <input
-                            aria-label={selectedProvider === 'fomo' ? 'Search FOMO trader handle' : 'Search Pump.fun trader handle'}
-                            placeholder={selectedProvider === 'fomo' ? 'Search FOMO trader handle…' : 'Search Pump.fun trader handle…'}
+                            aria-label="Search FOMO trader handle"
+                            placeholder="Search FOMO trader handle…"
                             value={search}
+                            disabled
                             onChange={(event) => {
                               setSearch(event.target.value);
                               setSearchError('');
                             }}
                           />
-                          <button type="submit">Search</button>
+                          <button type="submit" disabled>
+                            Search
+                          </button>
                         </form>
-                        {searchError && (
-                          <p className="input-error discover-search-error" role="alert">
-                            {searchError}
-                          </p>
-                        )}
+                        <p className="lookup-unavailable-note" role="status">
+                          Trader profile search is temporarily unavailable.
+                        </p>
                       </>
                     ) : (
                       <>
@@ -415,6 +334,7 @@ export function ResearchWorkspace({
                   </div>
                 ) : section === 'wallet' ? (
                   <div className="discover-search-card panel">
+                    <LookupModeTabs selected="wallet" onSelect={selectLookupMode} />
                     <div className="provider-tabs network-tabs" role="group" aria-label="Select network">
                       <button
                         type="button"
@@ -496,11 +416,6 @@ export function ResearchWorkspace({
                 </>
               ) : section === 'alerts' ? (
                 <AlertsInbox />
-              ) : section === 'discover' && lookupMode === 'trader' && searchResults.status !== 'idle' ? (
-                <ProviderDataState
-                  state={searchResults}
-                  title="Trader search results"
-                />
               ) : section === 'discover' ? null : (
                 endpoint ? (
                   section === 'wallet' ? (
@@ -547,6 +462,35 @@ export function ResearchWorkspace({
           </footer>
         </div>
       </section>
+  );
+}
+
+function LookupModeTabs({
+  selected,
+  onSelect,
+}: {
+  selected: 'trader' | 'wallet';
+  onSelect: (mode: 'trader' | 'wallet') => void;
+}) {
+  return (
+    <div className="provider-tabs lookup-mode-tabs" role="group" aria-label="Search by">
+      <button
+        type="button"
+        className={`provider-tab${selected === 'trader' ? ' active' : ''}`}
+        aria-pressed={selected === 'trader'}
+        onClick={() => onSelect('trader')}
+      >
+        Trader profile
+      </button>
+      <button
+        type="button"
+        className={`provider-tab${selected === 'wallet' ? ' active' : ''}`}
+        aria-pressed={selected === 'wallet'}
+        onClick={() => onSelect('wallet')}
+      >
+        Wallet address
+      </button>
+    </div>
   );
 }
 
@@ -1089,6 +1033,7 @@ function SaveResearchButton({
   initialChain?: 'svm' | 'evm';
 }) {
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [errorMessage, setErrorMessage] = useState('');
   const [chain, setChain] = useState<'svm' | 'evm'>(
     initialChain ?? (subject.startsWith('0x') ? 'evm' : 'svm'),
   );
@@ -1096,6 +1041,7 @@ function SaveResearchButton({
 
   async function save() {
     setStatus('saving');
+    setErrorMessage('');
     try {
       const body: Record<string, string> = { subject, kind };
       if (kind === 'wallet') {
@@ -1107,10 +1053,20 @@ function SaveResearchButton({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
-      if (!response.ok) throw new Error();
+      if (!response.ok) {
+        const error = await readApiError(response);
+        throw new Error(
+          response.status >= 500
+            ? `The API could not save this item. Check that the database is running and migrations are applied${error.requestId ? ` (request ${error.requestId})` : ''}.`
+            : error.message ?? `Could not save this item (HTTP ${response.status}).`,
+        );
+      }
       setStatus('saved');
-    } catch {
+    } catch (error) {
       setStatus('error');
+      setErrorMessage(
+        error instanceof Error ? error.message : 'Could not save this item.',
+      );
     }
   }
 
@@ -1120,7 +1076,14 @@ function SaveResearchButton({
         <button className="subtle-button" onClick={save} disabled={status === 'saving'}>
           {status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved to watchlist' : 'Add to watchlist'}
         </button>
-        {status === 'error' && <span role="alert">Could not save. Check database setup.</span>}
+        {status === 'error' && (
+          <span role="alert">
+            {errorMessage}{' '}
+            {errorMessage.toLowerCase().includes('sign in') && (
+              <Link href="/settings">Open Settings</Link>
+            )}
+          </span>
+        )}
       </div>
     );
   }
@@ -1161,15 +1124,30 @@ function SaveResearchButton({
       >
         {status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved' : 'Add to watchlist'}
       </button>
-      {status === 'error' && <span role="alert">Could not save. Check database setup.</span>}
+      {status === 'error' && (
+        <span role="alert">
+          {errorMessage}{' '}
+          {errorMessage.toLowerCase().includes('sign in') && (
+            <Link href="/settings">Open Settings</Link>
+          )}
+        </span>
+      )}
     </div>
   );
 }
 
 async function fetchWithCsrf(input: RequestInfo | URL, init: RequestInit = {}) {
   const tokenResponse = await fetch('/backend/api/v1/auth/csrf');
-  if (!tokenResponse.ok)
-    throw new Error('Sign in before changing private workspace data.');
+  if (!tokenResponse.ok) {
+    const error = await readApiError(tokenResponse);
+    if (tokenResponse.status === 401 && error.code !== 'UNAUTHORIZED')
+      throw new Error('Sign in before changing private workspace data.');
+    if (tokenResponse.status >= 500)
+      throw new Error(
+        `The API could not verify this request. Check the database connection and migrations${error.requestId ? ` (request ${error.requestId})` : ''}.`,
+      );
+    throw new Error(error.message ?? `Could not verify this request (HTTP ${tokenResponse.status}).`);
+  }
   const payload = (await tokenResponse.json()) as {
     data?: { csrfToken?: string };
   };
@@ -1179,4 +1157,14 @@ async function fetchWithCsrf(input: RequestInfo | URL, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
   headers.set('x-csrf-token', csrfToken);
   return fetch(input, { ...init, headers });
+}
+
+async function readApiError(response: Response) {
+  const payload: unknown = await response.json().catch(() => null);
+  const error = isRecord(payload) && isRecord(payload.error) ? payload.error : null;
+  return {
+    code: typeof error?.code === 'string' ? error.code : null,
+    message: typeof error?.message === 'string' ? error.message : null,
+    requestId: typeof error?.requestId === 'string' ? error.requestId : null,
+  };
 }

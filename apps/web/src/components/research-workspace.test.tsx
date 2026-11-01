@@ -17,6 +17,19 @@ describe('unified research lookup', () => {
     vi.unstubAllGlobals();
   });
 
+  it('defaults Lookup to Wallet address', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ providers: {} }),
+    })));
+    render(<ResearchWorkspace section="discover" />);
+
+    expect(
+      screen.getByRole('button', { name: 'Wallet address' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(screen.getByRole('textbox', { name: 'Paste Solana wallet address' })).toBeTruthy();
+  });
+
   it('shows wallet mode from the legacy wallets redirect and clears state when switching modes', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,
@@ -95,35 +108,115 @@ describe('unified research lookup', () => {
     );
 
     expect(await screen.findByText('3 SOL')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Trader profile' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Wallet address' }).getAttribute('aria-pressed')).toBe('true');
     expect(fetchMock).toHaveBeenCalledWith(
       `/backend/api/v1/wallet-explorer/solana/${address}`,
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Trader profile' }));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/discover?mode=trader'));
   });
 
-  it('retains FOMO/Pump.fun trader search behavior', async () => {
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === 'POST') {
-        return { ok: true, json: async () => ({ data: [{ handle: 'sample' }] }) };
-      }
-      return { ok: true, json: async () => ({ providers: {} }) };
+  it('keeps trader mode available but disables unsupported FOMO and Pump.fun search controls', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ providers: {} }),
+    })));
+    render(<ResearchWorkspace section="discover" initialLookupMode="trader" />);
+
+    expect(screen.getByRole('button', { name: 'Trader profile' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: /^FOMO/ }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: /^Pump.fun/ }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('textbox', { name: 'Search FOMO trader handle' }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Search' }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByText('Trader profile search is temporarily unavailable.')).toBeTruthy();
+  });
+
+  it('explains that saving a wallet requires signing in rather than reporting a database failure', async () => {
+    const address = 'J2ySvQPeMx3HWz2vMN1jh4wBqjuNhyNXmvuaVc4tc9sN';
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/wallet-explorer/'))
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              network: 'solana',
+              address,
+              provider: 'solana-public-rpc',
+              status: 'available',
+              observedAt: '2026-10-31T12:00:00.000Z',
+              nativeBalance: { symbol: 'SOL', quantity: '3' },
+              tokenHoldings: [],
+              recentActivity: [],
+              capabilities: {
+                nativeBalance: 'supported',
+                tokenHoldings: 'supported',
+                recentActivity: 'supported',
+                swapClassification: 'unsupported',
+              },
+              errorCode: null,
+              message: 'Public RPC fixture result.',
+            },
+          }),
+        };
+      return {
+        ok: false,
+        status: 401,
+        json: async () => ({ error: { message: 'Sign in before changing private workspace data.' } }),
+      };
     });
     vi.stubGlobal('fetch', fetchMock);
-    render(<ResearchWorkspace section="discover" />);
+    render(<ResearchWorkspace section="wallet" identifier={address} walletChain="svm" />);
 
-    fireEvent.click(screen.getByRole('button', { name: /^Pump.fun/ }));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Search Pump.fun trader handle' }), {
-      target: { value: '@sample' },
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to watchlist' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Sign in before changing private workspace data.',
+    );
+    expect(screen.queryByText(/Check database setup/)).toBeNull();
+  });
+
+  it('shows a useful database migration hint when the API fails before CSRF validation', async () => {
+    const address = 'J2ySvQPeMx3HWz2vMN1jh4wBqjuNhyNXmvuaVc4tc9sN';
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/wallet-explorer/'))
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              network: 'solana',
+              address,
+              provider: 'solana-public-rpc',
+              status: 'available',
+              observedAt: '2026-10-31T12:00:00.000Z',
+              nativeBalance: { symbol: 'SOL', quantity: '3' },
+              tokenHoldings: [],
+              recentActivity: [],
+              capabilities: {
+                nativeBalance: 'supported',
+                tokenHoldings: 'supported',
+                recentActivity: 'supported',
+                swapClassification: 'unsupported',
+              },
+              errorCode: null,
+              message: 'Public RPC fixture result.',
+            },
+          }),
+        };
+      return {
+        ok: false,
+        status: 500,
+        json: async () => ({ error: { code: 'INTERNAL_ERROR', requestId: 'req-db' } }),
+      };
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ResearchWorkspace section="wallet" identifier={address} walletChain="svm" />);
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      '/backend/api/v1/traders/search',
-      expect.objectContaining({
-        method: 'POST',
-        body: JSON.stringify({ query: 'sample', platform: 'pumpfun' }),
-      }),
-    ));
-    expect(await screen.findByText('1 provider record')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to watchlist' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Check the database connection and migrations (request req-db)',
+    );
   });
 });
