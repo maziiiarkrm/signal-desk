@@ -611,6 +611,12 @@ function AccountPanel() {
                   ? 'X sign-in did not match this browser session. For local testing, open http://127.0.0.1:3000/settings and try again.'
                 : authResult === 'failed'
                   ? 'X sign-in could not be completed. Check the OAuth 2.0 Client ID, Client Secret, and callback URL.'
+                  : authResult === 'token_exchange_failed'
+                    ? 'X rejected the OAuth code exchange. Verify the OAuth 2.0 Client ID, rotated Client Secret, and exact callback URL.'
+                    : authResult === 'profile_lookup_failed'
+                      ? 'X authorized the app, but the users.read profile lookup failed. Check that scope and available X API credits.'
+                      : authResult === 'account_create_failed'
+                        ? 'X sign-in succeeded, but Signal Desk could not create your account. Check the API database migration and logs.'
                   : authResult === 'success'
                     ? 'X authorized the app, but the Signal Desk session did not load. Reload and try again.'
                     : 'Sign in with X to use a private watchlist and alerts.',

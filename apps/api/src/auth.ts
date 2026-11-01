@@ -162,6 +162,10 @@ export function registerAuthRoutes(
       return redirectToXAuthResult(reply, 'invalid_state');
     if (error || !code) return redirectToXAuthResult(reply, 'cancelled');
 
+    let failureStage:
+      | 'token_exchange_failed'
+      | 'profile_lookup_failed'
+      | 'account_create_failed' = 'token_exchange_failed';
     try {
       const tokenResponse = await authFetcher('https://api.x.com/2/oauth2/token', {
         method: 'POST',
@@ -189,8 +193,10 @@ export function registerAuthRoutes(
         typeof tokenPayload.access_token === 'string'
           ? tokenPayload.access_token
           : null;
-      if (!accessToken) return redirectToXAuthResult(reply, 'failed');
+      if (!accessToken)
+        return redirectToXAuthResult(reply, 'token_exchange_failed');
 
+      failureStage = 'profile_lookup_failed';
       const profileResponse = await authFetcher('https://api.x.com/2/users/me', {
         headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json' },
         signal: AbortSignal.timeout(10_000),
@@ -200,8 +206,9 @@ export function registerAuthRoutes(
         profileResponse.ok && typeof profilePayload === 'object' && profilePayload !== null && 'data' in profilePayload
           ? asXProfile(profilePayload.data)
           : null;
-      if (!user) return redirectToXAuthResult(reply, 'failed');
+      if (!user) return redirectToXAuthResult(reply, 'profile_lookup_failed');
 
+      failureStage = 'account_create_failed';
       const passwordHash = await argon2.hash(randomBytes(32).toString('base64url'), {
         type: argon2.argon2id,
       });
@@ -234,7 +241,7 @@ export function registerAuthRoutes(
         },
         'X OAuth callback failed',
       );
-      return redirectToXAuthResult(reply, 'failed');
+      return redirectToXAuthResult(reply, failureStage);
     }
     },
   );
