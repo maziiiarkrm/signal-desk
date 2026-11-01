@@ -34,7 +34,7 @@ export default function AppSidebar() {
         <div className="sidebar-brand-icon">
           <Activity size={17} />
         </div>
-        <span className="sidebar-brand-name">signaldesk</span>
+        <span className="sidebar-brand-name">SignalDesk</span>
       </Link>
 
       <nav className="sidebar-nav" aria-label="Main navigation">

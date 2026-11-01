@@ -3,7 +3,7 @@ import './globals.css';
 import AppSidebar from '../components/app-sidebar';
 
 export const metadata: Metadata = {
-  title: 'Crypto Trader Intelligence',
+  title: 'SignalDesk',
   description:
     'Research public trader identities, wallets, and on-chain activity.',
 };

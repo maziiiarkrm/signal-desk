@@ -17,6 +17,7 @@ describe('AppSidebar visual shell navigation', () => {
 
   it('shows the retained destinations and the requested Lookup and Alerts tabs', () => {
     render(<AppSidebar />);
+    expect(screen.getByText('SignalDesk')).toBeTruthy();
     const expectedLinks: Array<[string, string]> = [
       ['Overview', '/'],
       ['Lookup', '/discover'],
