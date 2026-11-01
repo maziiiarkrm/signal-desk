@@ -162,6 +162,45 @@ describe('TokenMetadataResolver', () => {
     });
   });
 
+  it('resolves Token-2022 mint-extension ticker metadata when no Metaplex PDA exists', async () => {
+    vi.stubEnv('SOLANA_RPC_URL', 'https://rpc.example.test/solana');
+    const mint = '7vyJZqYnbYEVcmptsvf57iUfLtVkrWZisNKtPTvhpump';
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ value: null }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          value: {
+            owner: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',
+            data: {
+              parsed: {
+                type: 'mint',
+                info: {
+                  mint,
+                  extensions: [
+                    {
+                      extension: 'tokenMetadata',
+                      state: { mint, name: 'Fly Aura', symbol: 'FLYAURA' },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        }),
+      ) as unknown as typeof fetch;
+
+    const result = await new TokenMetadataResolver(fetcher).resolve('solana', mint);
+
+    expect(result).toMatchObject({
+      name: 'Fly Aura',
+      symbol: 'FLYAURA',
+      source: 'solana-token-2022-rpc',
+      status: 'resolved',
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it('reports unconfigured in production without an RPC endpoint', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     delete process.env.ROBINHOOD_RPC_URL;

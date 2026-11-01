@@ -26,6 +26,12 @@ const DEVELOPMENT_RPC_URLS: Record<WatchlistNetwork, string> = {
 
 type Fetcher = typeof fetch;
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
 export class TokenMetadataResolver {
   constructor(private readonly fetcher: Fetcher = fetch) {}
 
@@ -45,14 +51,19 @@ export class TokenMetadataResolver {
       };
 
     try {
-      const metadata =
+      const metadata: {
+        name: string | null;
+        symbol: string | null;
+        source?: string;
+      } =
         network === 'solana'
           ? await this.resolveSolana(rpcUrl, address)
           : await this.resolveRobinhood(rpcUrl, address);
       return {
         ...metadata,
         source:
-          network === 'solana' ? 'solana-metaplex-rpc' : 'robinhood-erc20-rpc',
+          metadata.source ??
+          (network === 'solana' ? 'solana-metaplex-rpc' : 'robinhood-erc20-rpc'),
         status: metadata.name || metadata.symbol ? 'resolved' : 'unresolved',
         fetchedAt,
       };
@@ -99,7 +110,10 @@ export class TokenMetadataResolver {
     return (payload as { result: unknown }).result;
   }
 
-  private async resolveSolana(url: string, mint: string) {
+  private async resolveSolana(
+    url: string,
+    mint: string,
+  ): Promise<{ name: string | null; symbol: string | null; source?: string }> {
     const [metadataAddress] = PublicKey.findProgramAddressSync(
       [
         Buffer.from('metadata'),
@@ -115,19 +129,57 @@ export class TokenMetadataResolver {
     if (typeof result !== 'object' || result === null || !('value' in result))
       throw new Error('Invalid Solana account response');
     const value = (result as { value: unknown }).value;
-    if (value === null) return { name: null, symbol: null };
-    if (typeof value !== 'object' || value === null || !('data' in value))
-      throw new Error('Invalid Solana metadata account');
-    const account = value as { owner?: unknown; data: unknown };
-    if (account.owner !== METADATA_PROGRAM_ID.toBase58())
-      return { name: null, symbol: null };
+    let metadata = { name: null, symbol: null } as {
+      name: string | null;
+      symbol: string | null;
+      source?: string;
+    };
+    if (value !== null) {
+      if (typeof value !== 'object' || !('data' in value))
+        throw new Error('Invalid Solana metadata account');
+      const account = value as { owner?: unknown; data: unknown };
+      if (account.owner === METADATA_PROGRAM_ID.toBase58()) {
+        if (
+          !Array.isArray(account.data) ||
+          typeof account.data[0] !== 'string' ||
+          account.data[1] !== 'base64'
+        )
+          throw new Error('Unsupported Solana account encoding');
+        metadata = parseMetaplexMetadata(Buffer.from(account.data[0], 'base64'));
+      }
+    }
+    if (metadata.name || metadata.symbol) return metadata;
+
+    // Pump.fun mints commonly store their ticker in the Token-2022 mint extension
+    // instead of a Metaplex metadata PDA.
+    const mintResult = await this.rpc(url, 'getAccountInfo', [
+      mint,
+      { encoding: 'jsonParsed', commitment: 'confirmed' },
+    ]);
     if (
-      !Array.isArray(account.data) ||
-      typeof account.data[0] !== 'string' ||
-      account.data[1] !== 'base64'
+      typeof mintResult !== 'object' ||
+      mintResult === null ||
+      !('value' in mintResult)
     )
-      throw new Error('Unsupported Solana account encoding');
-    return parseMetaplexMetadata(Buffer.from(account.data[0], 'base64'));
+      return metadata;
+    const mintValue = (mintResult as { value: unknown }).value;
+    if (typeof mintValue !== 'object' || mintValue === null || !('data' in mintValue))
+      return metadata;
+    const parsed = asRecord((mintValue as { data: unknown }).data);
+    const parsedData = asRecord(parsed?.parsed);
+    const info = asRecord(parsedData?.info);
+    if (!Array.isArray(info?.extensions)) return metadata;
+    const tokenMetadata = info.extensions
+      .map(asRecord)
+      .find((extension) => extension?.extension === 'tokenMetadata');
+    const state = asRecord(tokenMetadata?.state);
+    if (state?.mint !== mint) return metadata;
+    const name = typeof state?.name === 'string' ? state.name.trim() || null : null;
+    const symbol =
+      typeof state?.symbol === 'string' ? state.symbol.trim() || null : null;
+    if (name || symbol)
+      return { name, symbol, source: 'solana-token-2022-rpc' };
+    return metadata;
   }
 
   private async resolveRobinhood(url: string, address: string) {
