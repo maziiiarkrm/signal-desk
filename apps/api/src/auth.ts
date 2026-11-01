@@ -6,7 +6,9 @@ import { z } from 'zod';
 import { enqueueDelivery } from './delivery/outbox.js';
 
 const SESSION_COOKIE = 'cti_session';
+const X_OAUTH_STATE_COOKIE = 'cti_x_oauth_state';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const X_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 const credentialsSchema = z.object({
   email: z
     .string()
@@ -18,9 +20,20 @@ const credentialsSchema = z.object({
 });
 const emailVerificationSchema = z.object({ token: z.string().min(32).max(128) });
 const loginAttempts = new Map<string, { startedAt: number; count: number }>();
+const pendingXOAuthStates = new Map<
+  string,
+  { verifier: string; redirectUri: string; createdAt: number }
+>();
 
-export function registerAuthRoutes(app: FastifyInstance, prisma: PrismaClient) {
-  app.post('/api/v1/auth/register', async (request, reply) => {
+export function registerAuthRoutes(
+  app: FastifyInstance,
+  prisma: PrismaClient,
+  authFetcher: typeof fetch = fetch,
+) {
+  // Email/password auth remains available only to the automated integration
+  // tests. All app runtime sign-in must go through X OAuth.
+  if (process.env.NODE_ENV === 'test') {
+    app.post('/api/v1/auth/register', async (request, reply) => {
     if (limitAuthAttempt(request, reply)) return;
     const { email, password } = credentialsSchema.parse(request.body);
     const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
@@ -54,9 +67,9 @@ export function registerAuthRoutes(app: FastifyInstance, prisma: PrismaClient) {
       data: { user: publicUser(user) },
       csrfToken: session.csrfToken,
     });
-  });
+    });
 
-  app.post('/api/v1/auth/login', async (request, reply) => {
+    app.post('/api/v1/auth/login', async (request, reply) => {
     if (limitAuthAttempt(request, reply)) return;
     const { email, password } = credentialsSchema.parse(request.body);
     const user = await prisma.user.findUnique({ where: { email } });
@@ -79,7 +92,147 @@ export function registerAuthRoutes(app: FastifyInstance, prisma: PrismaClient) {
     const session = await createSession(prisma, user.id);
     setSessionCookie(reply, session.token);
     return { data: { user: publicUser(user) }, csrfToken: session.csrfToken };
+    });
+  }
+
+  app.get('/api/v1/auth/x/start', async (request, reply) => {
+    if (limitAuthAttempt(request, reply)) return;
+    const config = xOAuthConfig();
+    if (!config)
+      return reply.status(503).send({
+        error: {
+          code: 'X_OAUTH_UNCONFIGURED',
+          message: 'X sign-in is not configured on the server.',
+          requestId: request.id,
+        },
+      });
+
+    pruneXOAuthStates();
+    if (pendingXOAuthStates.size >= 10_000)
+      return reply.status(503).send({
+        error: {
+          code: 'X_OAUTH_BUSY',
+          message: 'X sign-in is temporarily busy. Try again shortly.',
+          requestId: request.id,
+        },
+      });
+
+    const state = randomBytes(32).toString('base64url');
+    const verifier = randomBytes(32).toString('base64url');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    pendingXOAuthStates.set(state, {
+      verifier,
+      redirectUri: config.redirectUri,
+      createdAt: Date.now(),
+    });
+    setXOAuthStateCookie(reply, state);
+    const authorizeUrl = new URL('https://x.com/i/oauth2/authorize');
+    authorizeUrl.search = new URLSearchParams({
+      response_type: 'code',
+      client_id: config.clientId,
+      redirect_uri: config.redirectUri,
+      scope: 'users.read',
+      state,
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+    }).toString();
+    return { data: { authorizationUrl: authorizeUrl.toString() } };
   });
+
+  app.get<{
+    Querystring: { code?: string; state?: string; error?: string };
+  }>(
+    '/api/v1/auth/x/callback',
+    { logLevel: 'silent' },
+    async (request, reply) => {
+    const config = xOAuthConfig();
+    if (!config) return redirectToXAuthResult(reply, 'unconfigured');
+    const { code, state, error } = request.query;
+    const browserState = request.cookies?.[X_OAUTH_STATE_COOKIE];
+    if (!state || !browserState || state !== browserState)
+      return redirectToXAuthResult(reply, 'invalid_state');
+    const pending = pendingXOAuthStates.get(state);
+    pendingXOAuthStates.delete(state);
+    if (!pending || Date.now() - pending.createdAt > X_OAUTH_STATE_TTL_MS)
+      return redirectToXAuthResult(reply, 'invalid_state');
+    if (error || !code) return redirectToXAuthResult(reply, 'cancelled');
+
+    try {
+      const tokenResponse = await authFetcher('https://api.x.com/2/oauth2/token', {
+        method: 'POST',
+        headers: {
+          authorization: `Basic ${Buffer.from(
+            `${config.clientId}:${config.clientSecret}`,
+          ).toString('base64')}`,
+          'content-type': 'application/x-www-form-urlencoded',
+          accept: 'application/json',
+        },
+        body: new URLSearchParams({
+          code,
+          grant_type: 'authorization_code',
+          redirect_uri: pending.redirectUri,
+          code_verifier: pending.verifier,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const tokenPayload: unknown = await tokenResponse.json().catch(() => null);
+      const accessToken =
+        tokenResponse.ok &&
+        typeof tokenPayload === 'object' &&
+        tokenPayload !== null &&
+        'access_token' in tokenPayload &&
+        typeof tokenPayload.access_token === 'string'
+          ? tokenPayload.access_token
+          : null;
+      if (!accessToken) return redirectToXAuthResult(reply, 'failed');
+
+      const profileResponse = await authFetcher('https://api.x.com/2/users/me', {
+        headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json' },
+        signal: AbortSignal.timeout(10_000),
+      });
+      const profilePayload: unknown = await profileResponse.json().catch(() => null);
+      const user =
+        profileResponse.ok && typeof profilePayload === 'object' && profilePayload !== null && 'data' in profilePayload
+          ? asXProfile(profilePayload.data)
+          : null;
+      if (!user) return redirectToXAuthResult(reply, 'failed');
+
+      const passwordHash = await argon2.hash(randomBytes(32).toString('base64url'), {
+        type: argon2.argon2id,
+      });
+      const identity = await prisma.xOAuthAccount.upsert({
+        where: { xUserId: user.id },
+        update: { username: user.username, displayName: user.name },
+        create: {
+          xUserId: user.id,
+          username: user.username,
+          displayName: user.name,
+          user: {
+            create: {
+              email: `x-${user.id}@accounts.signaldesk.invalid`,
+              passwordHash,
+              alertPreferences: { create: {} },
+            },
+          },
+        },
+        include: { user: true },
+      });
+      const session = await createSession(prisma, identity.userId);
+      setSessionCookie(reply, session.token);
+      return redirectToXAuthResult(reply, 'success');
+    } catch (callbackError) {
+      request.log.warn(
+        {
+          errorType:
+            callbackError instanceof Error ? callbackError.name : 'Error',
+          requestId: request.id,
+        },
+        'X OAuth callback failed',
+      );
+      return redirectToXAuthResult(reply, 'failed');
+    }
+    },
+  );
 
   app.get('/api/v1/auth/me', async (request, reply) => {
     const user = await getSessionUser(request, prisma);
@@ -295,7 +448,7 @@ async function getSession(request: FastifyRequest, prisma: PrismaClient) {
   if (!token || token.length > 128) return null;
   const session = await prisma.userSession.findUnique({
     where: { tokenHash: hashToken(token) },
-    include: { user: true },
+    include: { user: { include: { xOAuthAccount: true } } },
   });
   if (!session || session.expiresAt <= new Date()) {
     if (session) void prisma.userSession.delete({ where: { id: session.id } });
@@ -313,7 +466,15 @@ function setSessionCookie(reply: FastifyReply, token: string) {
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
   reply.header(
     'set-cookie',
-    `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`,
+    `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure}`,
+  );
+}
+
+function setXOAuthStateCookie(reply: FastifyReply, state: string) {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  reply.header(
+    'set-cookie',
+    `${X_OAUTH_STATE_COOKIE}=${state}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(X_OAUTH_STATE_TTL_MS / 1000)}${secure}`,
   );
 }
 
@@ -321,7 +482,7 @@ function clearSessionCookie(reply: FastifyReply) {
   const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
   reply.header(
     'set-cookie',
-    `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`,
+    `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`,
   );
 }
 
@@ -379,13 +540,70 @@ function publicUser(user: {
   email: string;
   emailVerifiedAt?: Date | null;
   createdAt: Date;
+  xOAuthAccount?: { username: string; displayName: string | null } | null;
 }) {
+  const xOAuthAccount = user.xOAuthAccount ?? null;
   return {
     id: user.id,
-    email: user.email,
+    email: xOAuthAccount ? null : user.email,
     emailVerified: Boolean(user.emailVerifiedAt),
+    authProvider: xOAuthAccount ? 'x' : 'email',
+    xUsername: xOAuthAccount?.username ?? null,
+    displayName: xOAuthAccount?.displayName ?? null,
     createdAt: user.createdAt,
   };
+}
+
+function xOAuthConfig() {
+  const clientId = process.env.X_OAUTH_CLIENT_ID?.trim();
+  const clientSecret = process.env.X_OAUTH_CLIENT_SECRET?.trim();
+  const redirectUri = process.env.X_OAUTH_REDIRECT_URI?.trim();
+  if (!clientId || !clientSecret || !redirectUri) return null;
+  try {
+    const parsed = new URL(redirectUri);
+    if (
+      process.env.NODE_ENV === 'production' &&
+      parsed.protocol !== 'https:'
+    )
+      return null;
+  } catch {
+    return null;
+  }
+  return { clientId, clientSecret, redirectUri };
+}
+
+function asXProfile(value: unknown) {
+  if (typeof value !== 'object' || value === null || !('id' in value)) return null;
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record.id !== 'string' ||
+    !/^\d{1,32}$/.test(record.id) ||
+    typeof record.username !== 'string' ||
+    !/^[A-Za-z0-9_]{1,15}$/.test(record.username)
+  )
+    return null;
+  return {
+    id: record.id,
+    username: record.username,
+    name: typeof record.name === 'string' ? record.name.slice(0, 191) : null,
+  };
+}
+
+function pruneXOAuthStates() {
+  const oldestAllowed = Date.now() - X_OAUTH_STATE_TTL_MS;
+  for (const [state, pending] of pendingXOAuthStates)
+    if (pending.createdAt < oldestAllowed) pendingXOAuthStates.delete(state);
+}
+
+function redirectToXAuthResult(reply: FastifyReply, result: string) {
+  const baseUrl = (
+    process.env.APP_BASE_URL ??
+    process.env.WEB_ORIGINS?.split(',')[0] ??
+    'http://localhost:3000'
+  ).replace(/\/$/, '');
+  const redirect = new URL('/settings', baseUrl);
+  redirect.searchParams.set('x_auth', result);
+  return reply.redirect(redirect.toString(), 302);
 }
 
 async function createEmailVerificationDelivery(

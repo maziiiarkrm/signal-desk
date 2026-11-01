@@ -28,6 +28,95 @@ describe('API integration', () => {
     expect(response.headers['access-control-allow-origin']).toBeUndefined();
   });
 
+  it('starts X OAuth with PKCE and only the users.read scope', async () => {
+    vi.stubEnv('API_ACCESS_TOKEN', 'x-oauth-test-access');
+    vi.stubEnv('X_OAUTH_CLIENT_ID', 'test-client-id');
+    vi.stubEnv('X_OAUTH_CLIENT_SECRET', 'test-client-secret');
+    vi.stubEnv(
+      'X_OAUTH_REDIRECT_URI',
+      'http://localhost:3000/backend/api/v1/auth/x/callback',
+    );
+    app = await createApiApp();
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/x/start',
+      headers: { authorization: 'Bearer x-oauth-test-access' },
+    });
+
+    expect(response.statusCode).toBe(200);
+    const authorizationUrl = new URL(response.json().data.authorizationUrl);
+    expect(authorizationUrl.origin).toBe('https://x.com');
+    expect(authorizationUrl.searchParams.get('scope')).toBe('users.read');
+    expect(authorizationUrl.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(authorizationUrl.searchParams.get('state')).toHaveLength(43);
+
+    const stateCookie = String(response.headers['set-cookie']).split(';')[0]!;
+    const cancelled = await app.inject({
+      method: 'GET',
+      url: `/api/v1/auth/x/callback?error=access_denied&state=${authorizationUrl.searchParams.get('state')}`,
+      headers: {
+        authorization: 'Bearer x-oauth-test-access',
+        cookie: stateCookie,
+      },
+    });
+    expect(cancelled.statusCode).toBe(302);
+    expect(cancelled.headers.location).toBe(
+      'http://localhost:3000/settings?x_auth=cancelled',
+    );
+  });
+
+  it('does not expose email/password sign-in routes at runtime', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('API_ACCESS_TOKEN', '');
+    vi.stubEnv('FOMO_API_KEY', '');
+    vi.stubEnv('BITQUERY_API_TOKEN', '');
+    vi.stubEnv('HELIUS_API_KEY', '');
+    vi.stubEnv('X_API_BEARER_TOKEN', '');
+    vi.stubEnv('SOLANA_RPC_URL', '');
+    vi.stubEnv('ROBINHOOD_RPC_URL', '');
+    vi.stubEnv('EMAIL_DELIVERY_ENDPOINT', '');
+    vi.stubEnv('EMAIL_DELIVERY_TOKEN', '');
+    vi.stubEnv('TELEGRAM_BOT_TOKEN', '');
+    vi.stubEnv('X_OAUTH_CLIENT_ID', '');
+    vi.stubEnv('X_OAUTH_CLIENT_SECRET', '');
+    app = await createApiApp();
+
+    const login = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: 'user@example.test', password: 'correct horse battery staple' },
+    });
+    const register = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/register',
+      payload: { email: 'user@example.test', password: 'correct horse battery staple' },
+    });
+
+    expect(login.statusCode).toBe(404);
+    expect(register.statusCode).toBe(404);
+  });
+
+  it('does not expose email/password sign-in routes at runtime', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('API_ACCESS_TOKEN', '');
+    app = await createApiApp();
+
+    const login = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: 'user@example.test', password: 'correct horse battery staple' },
+    });
+    const register = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/register',
+      payload: { email: 'user@example.test', password: 'correct horse battery staple' },
+    });
+
+    expect(login.statusCode).toBe(404);
+    expect(register.statusCode).toBe(404);
+  });
+
   it('protects the current user watchlist', async () => {
     app = await createApiApp();
     const response = await app.inject({

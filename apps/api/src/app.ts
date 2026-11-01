@@ -40,6 +40,7 @@ export async function createApiApp(
   dependencies: {
     prisma?: PrismaClient;
     tokenMetadataResolver?: TokenMetadataResolver;
+    authFetcher?: typeof fetch;
   } = {},
 ) {
   const database = dependencies.prisma ?? prisma;
@@ -52,7 +53,9 @@ export async function createApiApp(
       process.env.ROBINHOOD_RPC_URL ||
       process.env.EMAIL_DELIVERY_ENDPOINT ||
       process.env.EMAIL_DELIVERY_TOKEN ||
-      process.env.TELEGRAM_BOT_TOKEN) &&
+      process.env.TELEGRAM_BOT_TOKEN ||
+      process.env.X_OAUTH_CLIENT_ID ||
+      process.env.X_OAUTH_CLIENT_SECRET) &&
     !process.env.API_ACCESS_TOKEN
   ) {
     throw new Error(
@@ -92,6 +95,9 @@ export async function createApiApp(
         helius: Boolean(process.env.HELIUS_API_KEY),
         solanaRpc: Boolean(process.env.SOLANA_RPC_URL),
         robinhoodRpc: Boolean(process.env.ROBINHOOD_RPC_URL),
+        xOAuth: Boolean(
+          process.env.X_OAUTH_CLIENT_ID && process.env.X_OAUTH_CLIENT_SECRET,
+        ),
       },
       'Provider credential status',
     );
@@ -232,7 +238,7 @@ export async function createApiApp(
     service: 'api',
     timestamp: new Date().toISOString(),
   }));
-  registerAuthRoutes(app, database);
+  registerAuthRoutes(app, database, dependencies.authFetcher);
   app.get('/api/v1/status', async () => ({
     service: 'Crypto Trader Intelligence',
     providers: {

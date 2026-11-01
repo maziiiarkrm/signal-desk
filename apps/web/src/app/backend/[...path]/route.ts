@@ -32,6 +32,7 @@ async function proxy(request: NextRequest, context: RouteContext) {
       headers,
       body,
       cache: 'no-store',
+      redirect: 'manual',
     });
   } catch {
     return Response.json(
@@ -50,6 +51,8 @@ async function proxy(request: NextRequest, context: RouteContext) {
   if (upstreamType) responseHeaders.set('content-type', upstreamType);
   const setCookie = upstream.headers.get('set-cookie');
   if (setCookie) responseHeaders.set('set-cookie', setCookie);
+  const location = upstream.headers.get('location');
+  if (location) responseHeaders.set('location', location);
   responseHeaders.set('cache-control', 'no-store');
   return new Response(
     upstream.status === 204 ? null : await upstream.arrayBuffer(),

@@ -51,6 +51,35 @@ describe('web-to-API proxy', () => {
     );
   });
 
+  it('preserves OAuth callback redirects and session cookies from the API', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      new Response(null, {
+        status: 302,
+        headers: {
+          location: 'http://localhost:3000/settings?x_auth=success',
+          'set-cookie': 'cti_session=session-value; HttpOnly; SameSite=Lax',
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const request = new NextRequest(
+      'http://localhost:3000/backend/api/v1/auth/x/callback?code=code&state=state',
+    );
+
+    const response = await GET(request, {
+      params: Promise.resolve({
+        path: ['api', 'v1', 'auth', 'x', 'callback'],
+      }),
+    });
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe(
+      'http://localhost:3000/settings?x_auth=success',
+    );
+    expect(response.headers.get('set-cookie')).toContain('cti_session=session-value');
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ redirect: 'manual' });
+  });
+
   it('returns a structured JSON error when the API cannot be reached', async () => {
     vi.stubGlobal(
       'fetch',

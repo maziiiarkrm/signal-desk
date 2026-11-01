@@ -7,6 +7,7 @@ import { useEffect, useId, useState, type CSSProperties, type FormEvent } from '
 import {
   ArrowRight,
   Activity,
+  AtSign,
   Bell,
   ExternalLink,
   Search,
@@ -550,31 +551,57 @@ function SettingsPanel() {
 }
 
 function AccountPanel() {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [account, setAccount] = useState<{ email: string; emailVerified: boolean } | null>(null);
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [account, setAccount] = useState<{
+    authProvider: 'x' | 'email';
+    xUsername: string | null;
+    displayName: string | null;
+    email: string | null;
+    emailVerified: boolean;
+  } | null>(null);
   const [message, setMessage] = useState('Checking account…');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
+    const authResult = new URLSearchParams(window.location.search).get('x_auth');
     fetch('/backend/api/v1/auth/me')
       .then(async (response) => {
         if (!response.ok) throw new Error('Signed out');
         return response.json() as Promise<{
-          data: { user: { email: string; emailVerified: boolean } };
+          data: {
+            user: {
+              authProvider: 'x' | 'email';
+              xUsername: string | null;
+              displayName: string | null;
+              email: string | null;
+              emailVerified: boolean;
+            };
+          };
         }>;
       })
       .then((payload) => {
         if (!active) return;
         setAccount(payload.data.user);
-        setMessage('');
+        setMessage(
+          authResult === 'success'
+            ? 'Signed in with X. Your private workspace is ready.'
+            : '',
+        );
       })
       .catch(() => {
         if (active) {
           setAccount(null);
-          setMessage('Sign in to use a private watchlist and alerts.');
+          setMessage(
+            authResult === 'cancelled'
+              ? 'X sign-in was cancelled.'
+              : authResult === 'unconfigured'
+                ? 'X sign-in is not configured on the server.'
+                : authResult === 'invalid_state'
+                  ? 'X sign-in expired. Please try again.'
+                  : authResult === 'failed'
+                    ? 'X sign-in could not be completed. Please try again.'
+                    : 'Sign in with X to use a private watchlist and alerts.',
+          );
         }
       });
     return () => {
@@ -582,32 +609,21 @@ function AccountPanel() {
     };
   }, []);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function beginXSignIn() {
     setBusy(true);
     setMessage('');
     try {
-      const response = await fetch(`/backend/api/v1/auth/${mode}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
+      const response = await fetch('/backend/api/v1/auth/x/start');
       const payload = (await response.json()) as {
-        data?: { user: { email: string; emailVerified: boolean } };
+        data?: { authorizationUrl: string };
         error?: { message?: string };
       };
-      if (!response.ok || !payload.data)
-        throw new Error(payload.error?.message ?? 'Account request failed');
-      setAccount(payload.data.user);
-      setPassword('');
-      setMessage(
-        payload.data.user.emailVerified
-          ? 'Signed in. Private workspace data is now available.'
-          : 'Account created. Verify your email before email alerts can be delivered.',
-      );
+      if (!response.ok || !payload.data?.authorizationUrl)
+        throw new Error(payload.error?.message ?? 'Could not start X sign-in.');
+      window.location.assign(payload.data.authorizationUrl);
     } catch (error) {
       setMessage(
-        error instanceof Error ? error.message : 'Account request failed',
+        error instanceof Error ? error.message : 'Could not start X sign-in.',
       );
     } finally {
       setBusy(false);
@@ -620,12 +636,15 @@ function AccountPanel() {
       const csrf = (await fetch('/backend/api/v1/auth/csrf').then((response) =>
         response.json(),
       )) as { data: { csrfToken: string } };
-      await fetch('/backend/api/v1/auth/logout', {
+      const response = await fetch('/backend/api/v1/auth/logout', {
         method: 'POST',
         headers: { 'x-csrf-token': csrf.data.csrfToken },
       });
+      if (!response.ok) throw new Error('Could not sign out. Please try again.');
       setAccount(null);
       setMessage('Signed out.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not sign out.');
     } finally {
       setBusy(false);
     }
@@ -635,61 +654,42 @@ function AccountPanel() {
     <section className="panel settings-card account-card">
       <div className="settings-title">
         <div className="metric-icon blue">
-          <ShieldCheck size={16} />
+          <AtSign size={16} />
         </div>
         <div>
-          <h2>Local account</h2>
-          <p>Private watchlist and alerts are tied to this account.</p>
+          <h2>Sign in with X</h2>
+          <p>Your X account is used only to authenticate this private workspace.</p>
         </div>
       </div>
       {account ? (
         <div className="account-state">
-          <b>{account.email}</b>
-          {!account.emailVerified && <small>Email verification required for email alerts.</small>}
+          <b>
+            {account.authProvider === 'x'
+              ? account.displayName || `@${account.xUsername ?? 'X user'}`
+              : account.email}
+          </b>
+          {account.authProvider === 'x' && account.xUsername && (
+            <small>@{account.xUsername} · Signed in with X</small>
+          )}
+          {account.authProvider === 'x' && !account.email && (
+            <small>Email alerts are unavailable on X-only accounts.</small>
+          )}
+          {account.email && !account.emailVerified && (
+            <small>Email verification is required for email alerts.</small>
+          )}
           <button className="subtle-button" onClick={signOut} disabled={busy}>
             Sign out
           </button>
         </div>
       ) : (
-        <form className="account-form" onSubmit={submit}>
-          <label>
-            Email
-            <input
-              type="email"
-              required
-              maxLength={320}
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-            />
-          </label>
-          <label>
-            Password
-            <input
-              type="password"
-              required
-              minLength={12}
-              maxLength={128}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-          </label>
-          <div className="account-actions">
-            <button type="submit" className="subtle-button" disabled={busy}>
-              {busy
-                ? 'Please wait…'
-                : mode === 'login'
-                  ? 'Sign in'
-                  : 'Create account'}
-            </button>
-            <button
-              type="button"
-              className="text-button"
-              onClick={() => setMode(mode === 'login' ? 'register' : 'login')}
-            >
-              {mode === 'login' ? 'Create account' : 'Use existing account'}
-            </button>
-          </div>
-        </form>
+        <button
+          type="button"
+          className="subtle-button x-sign-in-button"
+          onClick={() => void beginXSignIn()}
+          disabled={busy}
+        >
+          {busy ? 'Connecting to X…' : 'Continue with X'}
+        </button>
       )}
       {message && (
         <p className="settings-note" role="status">
