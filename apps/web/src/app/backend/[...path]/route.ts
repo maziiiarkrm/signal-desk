@@ -22,9 +22,11 @@ async function proxy(request: NextRequest, context: RouteContext) {
   if (origin) headers.set('origin', origin);
   const accessToken = process.env.API_ACCESS_TOKEN;
   if (accessToken) headers.set('authorization', `Bearer ${accessToken}`);
-  const body = ['GET', 'HEAD'].includes(request.method)
-    ? undefined
-    : await request.arrayBuffer();
+  let body: ArrayBuffer | undefined;
+  if (!['GET', 'HEAD'].includes(request.method) && request.body !== null) {
+    const requestBody = await request.arrayBuffer();
+    if (requestBody.byteLength > 0) body = requestBody;
+  }
   let upstream: Response;
   try {
     upstream = await fetch(target, {

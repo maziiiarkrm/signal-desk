@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
-import { GET } from './route.js';
+import { DELETE, GET } from './route.js';
 
 const previousApiInternalUrl = process.env.API_INTERNAL_URL;
 
@@ -49,6 +49,26 @@ describe('web-to-API proxy', () => {
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
       'http://127.0.0.1:4000/api/v1/status',
     );
+  });
+
+  it('forwards bodyless DELETE requests without an empty request body', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      expect(init?.method).toBe('DELETE');
+      expect(init?.body).toBeUndefined();
+      return Response.json({ error: { code: 'UNAUTHENTICATED' } }, { status: 401 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const request = new NextRequest(
+      'http://localhost:3000/backend/api/v1/auth/email',
+      { method: 'DELETE', body: '' },
+    );
+
+    const response = await DELETE(request, {
+      params: Promise.resolve({ path: ['api', 'v1', 'auth', 'email'] }),
+    });
+
+    expect(response.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('preserves OAuth callback redirects and session cookies from the API', async () => {

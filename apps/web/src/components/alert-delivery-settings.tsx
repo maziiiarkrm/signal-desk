@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { Bell, ExternalLink, RefreshCw, Unlink } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Bell, ExternalLink, LoaderCircle, Pencil, RefreshCw, Trash2, Unlink } from 'lucide-react';
 
 type HolderPreference = {
   id: string;
@@ -14,7 +14,13 @@ type HolderPreference = {
 };
 
 type DeliverySettings = {
-  email: { address: string | null; verified: boolean; configured: boolean };
+  email: {
+    address: string | null;
+    verified: boolean;
+    configured: boolean;
+    verificationPending: boolean;
+    canRemove?: boolean;
+  };
   telegram: {
     configured: boolean;
     linked: boolean;
@@ -29,17 +35,6 @@ type DeliverySettings = {
     emailEnabled: boolean;
     telegramEnabled: boolean;
   }>;
-};
-
-type DeliveryItem = {
-  id: string;
-  channel: 'email' | 'telegram';
-  sourceType: string;
-  status: string;
-  attemptCount: number;
-  lastErrorCode: string | null;
-  createdAt: string;
-  deliveredAt: string | null;
 };
 
 async function readError(response: Response) {
@@ -78,14 +73,15 @@ async function mutate(
   return response.status === 204 ? null : response.json();
 }
 
-function prettyStatus(status: string) {
-  return status.replaceAll('_', ' ').toLowerCase();
-}
-
 export function AlertDeliverySettings() {
   const [settings, setSettings] = useState<DeliverySettings | null>(null);
-  const [deliveries, setDeliveries] = useState<DeliveryItem[]>([]);
   const [telegramLinkUrl, setTelegramLinkUrl] = useState('');
+  const [telegramLinkPending, setTelegramLinkPending] = useState(false);
+  const telegramPollGeneration = useRef(0);
+  const [emailDraft, setEmailDraft] = useState('');
+  const [verificationCode, setVerificationCode] = useState('');
+  const [editingEmail, setEditingEmail] = useState(false);
+  const [confirmRemovingEmail, setConfirmRemovingEmail] = useState(false);
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -93,16 +89,16 @@ export function AlertDeliverySettings() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [settingsResponse, statusResponse] = await Promise.all([
-        fetch('/backend/api/v1/delivery/preferences'),
-        fetch('/backend/api/v1/delivery/status'),
-      ]);
+      const settingsResponse = await fetch('/backend/api/v1/delivery/preferences');
       if (!settingsResponse.ok) throw new Error(await readError(settingsResponse));
-      if (!statusResponse.ok) throw new Error(await readError(statusResponse));
       const settingsPayload = (await settingsResponse.json()) as { data: DeliverySettings };
-      const statusPayload = (await statusResponse.json()) as { data: DeliveryItem[] };
       setSettings(settingsPayload.data);
-      setDeliveries(statusPayload.data);
+      setEmailDraft(settingsPayload.data.email.address ?? '');
+      if (settingsPayload.data.telegram.linked) {
+        telegramPollGeneration.current += 1;
+        setTelegramLinkUrl('');
+        setTelegramLinkPending(false);
+      }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not load delivery settings.');
     } finally {
@@ -112,6 +108,9 @@ export function AlertDeliverySettings() {
 
   useEffect(() => {
     void load();
+    return () => {
+      telegramPollGeneration.current += 1;
+    };
   }, [load]);
 
   async function updatePreference(path: string, body: unknown) {
@@ -133,7 +132,7 @@ export function AlertDeliverySettings() {
     setMessage('');
     try {
       await mutate('/backend/api/v1/auth/email/verification', 'POST', {});
-      setMessage('Verification email queued. Check your inbox.');
+      setMessage('A new verification code was sent. Check your inbox.');
       await load();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not request verification.');
@@ -142,16 +141,131 @@ export function AlertDeliverySettings() {
     }
   }
 
+  async function saveNotificationEmail() {
+    const email = emailDraft.trim();
+    if (!email) return;
+    if (settings?.email.verified && email.toLowerCase() === settings.email.address?.toLowerCase()) {
+      setEditingEmail(false);
+      setEmailDraft(settings.email.address ?? '');
+      setMessage('No changes made. Your verified contact email is unchanged.');
+      return;
+    }
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await mutate('/backend/api/v1/auth/email', 'PATCH', { email }) as {
+        data?: { status?: string; verificationPending?: boolean };
+      };
+      setVerificationCode('');
+      setEditingEmail(false);
+      setConfirmRemovingEmail(false);
+      setMessage(
+        result.data?.status === 'verification_code_pending'
+          ? `A verification code is already pending for ${email}. Check your inbox and enter it below.`
+          : result.data?.verificationPending
+            ? `A verification code was sent to ${email}.`
+            : 'Email saved. Configure the email sender in the server .env, then send a verification code.',
+      );
+      await load();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not send a verification code.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeNotificationEmail() {
+    setBusy(true);
+    setMessage('');
+    try {
+      await mutate('/backend/api/v1/auth/email', 'DELETE');
+      setEmailDraft('');
+      setVerificationCode('');
+      setEditingEmail(false);
+      setConfirmRemovingEmail(false);
+      setMessage('Contact email removed. Email alert subscriptions are now off.');
+      await load();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not remove the contact email.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verifyNotificationEmail() {
+    const code = verificationCode.trim();
+    if (!/^\d{8}$/.test(code)) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      await mutate('/backend/api/v1/auth/email/verify', 'POST', { code });
+      setVerificationCode('');
+      setMessage('Email verified. Email alerts are ready.');
+      await load();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not verify the code.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function waitForTelegramLink(expiresAt: string) {
+    const generation = telegramPollGeneration.current + 1;
+    telegramPollGeneration.current = generation;
+    const expiresAtMs = new Date(expiresAt).getTime();
+    setTelegramLinkPending(true);
+
+    while (Date.now() < expiresAtMs && generation === telegramPollGeneration.current) {
+      await new Promise((resolve) => window.setTimeout(resolve, 3_000));
+      if (generation !== telegramPollGeneration.current) return;
+      try {
+        const response = await fetch('/backend/api/v1/telegram/link');
+        if (!response.ok) continue;
+        const payload = (await response.json()) as { data?: { linked?: boolean } };
+        if (payload.data?.linked) {
+          setTelegramLinkUrl('');
+          setTelegramLinkPending(false);
+          setMessage('Telegram linked successfully.');
+          await load();
+          return;
+        }
+      } catch {
+        // Continue checking until the challenge expires or the component closes.
+      }
+    }
+
+    if (generation === telegramPollGeneration.current) {
+      setTelegramLinkUrl('');
+      setTelegramLinkPending(false);
+      setMessage('Telegram link expired. Create a new link and press Start in the private bot chat.');
+    }
+  }
+
   async function linkTelegram() {
+    let telegramWindow: Window | null = null;
+    try {
+      telegramWindow = window.open('about:blank', '_blank');
+      if (telegramWindow) telegramWindow.opener = null;
+    } catch {
+      telegramWindow = null;
+    }
     setBusy(true);
     setMessage('');
     try {
       const response = await mutate('/backend/api/v1/telegram/link-challenges', 'POST', {}) as {
         data: { deepLink: string; expiresAt: string };
       };
-      setTelegramLinkUrl(response.data.deepLink);
-      setMessage(`Open the bot and press Start. This link expires at ${new Date(response.data.expiresAt).toLocaleTimeString()}.`);
+      if (telegramWindow) {
+        telegramWindow.location.replace(response.data.deepLink);
+        setTelegramLinkUrl('');
+        setMessage('Telegram opened in a new tab. Press Start there; SignalDesk will confirm the link automatically.');
+      } else {
+        setTelegramLinkUrl(response.data.deepLink);
+        setMessage('Open the private bot link and press Start. SignalDesk will confirm the link automatically.');
+      }
+      void waitForTelegramLink(response.data.expiresAt);
     } catch (error) {
+      telegramWindow?.close();
       setMessage(error instanceof Error ? error.message : 'Could not start Telegram linking.');
     } finally {
       setBusy(false);
@@ -163,7 +277,9 @@ export function AlertDeliverySettings() {
     setMessage('');
     try {
       await mutate('/backend/api/v1/telegram/link', 'DELETE');
+      telegramPollGeneration.current += 1;
       setTelegramLinkUrl('');
+      setTelegramLinkPending(false);
       setMessage('Telegram unlinked.');
       await load();
     } catch (error) {
@@ -232,41 +348,234 @@ export function AlertDeliverySettings() {
       ) : (
         <>
           <div className="delivery-connection-grid">
-            <section>
-              <h3>Email</h3>
-              <p>{settings.email.address ?? 'No notification email configured'}</p>
-              <span className={`monitoring-status ${settings.email.verified ? 'monitoring-live' : 'monitoring-degraded'}`}>
-                {settings.email.verified ? 'verified' : settings.email.address ? 'verification required' : 'not configured'}
-              </span>
-              {!settings.email.address && (
-                <small>Email alerts are unavailable for X-only accounts; sign-in does not request your email.</small>
+            <section className="delivery-email-card">
+              <div className="delivery-card-heading">
+                <div>
+                  <h3>Email alerts</h3>
+                  <p>Choose where to receive watchlist alerts. X remains your sign-in.</p>
+                </div>
+                {!editingEmail && (
+                  <span className={`monitoring-status ${settings.email.verified ? 'monitoring-live' : 'monitoring-degraded'}`}>
+                    {settings.email.verified
+                      ? 'Verified'
+                      : settings.email.address
+                        ? 'Verification required'
+                        : 'Not configured'}
+                  </span>
+                )}
+              </div>
+
+              {editingEmail || !settings.email.address ? (
+                <div className="delivery-email-edit-form">
+                  <label className="delivery-email-field" htmlFor="delivery-contact-email">
+                    <span>{settings.email.address ? 'New contact email' : 'Contact email'}</span>
+                    <input
+                      id="delivery-contact-email"
+                      type="email"
+                      autoComplete="email"
+                      maxLength={320}
+                      placeholder="you@example.com"
+                      value={emailDraft}
+                      onChange={(event) => setEmailDraft(event.target.value)}
+                      disabled={busy || loading}
+                    />
+                  </label>
+                  {!settings.email.address && (
+                    <p className="delivery-email-hint">
+                      X doesn’t share your sign-in email. Add a contact address for alerts.
+                    </p>
+                  )}
+                  {settings.email.address && (
+                    <p className="delivery-email-hint">Changing this address will require verification.</p>
+                  )}
+                  <div className="delivery-email-actions">
+                    <button
+                      className="subtle-button"
+                      type="button"
+                      onClick={() => void saveNotificationEmail()}
+                      disabled={busy || loading || !emailDraft.trim()}
+                    >
+                      {settings.email.configured ? 'Save and send code' : 'Save email'}
+                    </button>
+                    {settings.email.address && (
+                      <button
+                        className="text-button"
+                        type="button"
+                        onClick={() => {
+                          setEditingEmail(false);
+                          setEmailDraft(settings.email.address ?? '');
+                        }}
+                        disabled={busy}
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="delivery-email-current">
+                  <div className="delivery-email-address">
+                    <div className="delivery-email-address-copy">
+                      <span>Contact email</span>
+                      <strong>{settings.email.address}</strong>
+                    </div>
+                    {!confirmRemovingEmail && (
+                      <div className="delivery-email-address-tools">
+                        <button
+                          className="delivery-email-icon-button"
+                          type="button"
+                          aria-label="Change contact email"
+                          title="Change contact email"
+                          onClick={() => {
+                            setEmailDraft(settings.email.address ?? '');
+                            setEditingEmail(true);
+                          }}
+                          disabled={busy || loading}
+                        >
+                          <Pencil size={15} />
+                        </button>
+                        {settings.email.canRemove && (
+                          <button
+                            className="delivery-email-icon-button delivery-email-icon-danger"
+                            type="button"
+                            aria-label="Remove contact email"
+                            title="Remove contact email"
+                            onClick={() => setConfirmRemovingEmail(true)}
+                            disabled={busy || loading}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {!settings.email.verified && settings.email.verificationPending && (
+                    <div className="delivery-email-verify-form">
+                      <label className="delivery-email-field" htmlFor="delivery-verification-code">
+                        <span>Verification code</span>
+                        <input
+                          id="delivery-verification-code"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          pattern="[0-9]{8}"
+                          maxLength={8}
+                          placeholder="8-digit code"
+                          value={verificationCode}
+                          onChange={(event) => setVerificationCode(event.target.value.replace(/\D/g, '').slice(0, 8))}
+                          disabled={busy || loading}
+                        />
+                      </label>
+                      <p className="delivery-email-hint">Enter the code we emailed you. It expires in 10 minutes.</p>
+                      <div className="delivery-email-actions">
+                        <button
+                          className="subtle-button"
+                          type="button"
+                          onClick={() => void verifyNotificationEmail()}
+                          disabled={busy || loading || !/^\d{8}$/.test(verificationCode)}
+                        >
+                          Verify email
+                        </button>
+                        <button
+                          className="text-button"
+                          type="button"
+                          onClick={() => void resendVerification()}
+                          disabled={busy || loading || !settings.email.configured}
+                        >
+                          Resend code
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {!settings.email.verified && !settings.email.verificationPending && (
+                    <div className="delivery-email-actions">
+                      <button
+                        className="subtle-button"
+                        type="button"
+                        onClick={() => void resendVerification()}
+                        disabled={busy || loading || !settings.email.configured}
+                      >
+                        Send verification code
+                      </button>
+                    </div>
+                  )}
+
+                </div>
               )}
-              {settings.email.address && !settings.email.configured && <small>Email sender is not configured; delivery remains queued.</small>}
-              {settings.email.address && !settings.email.verified && (
-                <button className="subtle-button" type="button" onClick={() => void resendVerification()} disabled={busy}>
-                  Send verification link
-                </button>
+
+              {!settings.email.configured && (
+                <p className="delivery-email-config-note">
+                  To send verification codes, configure Gmail or an HTTP email sender on the server.
+                </p>
+              )}
+              {settings.email.address && settings.email.canRemove && confirmRemovingEmail && (
+                <div className="delivery-email-remove-confirm">
+                  <p>Remove this contact email? Email alert subscriptions will be turned off.</p>
+                  <div className="delivery-email-actions">
+                    <button className="subtle-button delivery-email-remove-action" type="button" onClick={() => void removeNotificationEmail()} disabled={busy}>
+                      Confirm removal
+                    </button>
+                    <button className="text-button" type="button" onClick={() => setConfirmRemovingEmail(false)} disabled={busy}>
+                      Keep email
+                    </button>
+                  </div>
+                </div>
               )}
             </section>
-            <section>
-              <h3>Telegram</h3>
-              <span className={`monitoring-status ${settings.telegram.linked ? 'monitoring-live' : 'monitoring-unconfigured'}`}>
-                {settings.telegram.linked ? `linked${settings.telegram.username ? ` · @${settings.telegram.username}` : ''}` : 'not linked'}
-              </span>
-              {!settings.telegram.configured && <small>App bot is not configured.</small>}
+            <section className="delivery-telegram-card">
+              <div className="delivery-card-heading">
+                <div>
+                  <h3>Telegram alerts</h3>
+                  <p>Connect a private Telegram chat to receive watchlist alerts.</p>
+                </div>
+                <span className={`monitoring-status ${settings.telegram.linked ? 'monitoring-live' : 'monitoring-unconfigured'}`}>
+                  {settings.telegram.linked ? 'Linked' : settings.telegram.configured ? 'Not linked' : 'Not configured'}
+                </span>
+              </div>
+
               {settings.telegram.linked ? (
-                <button className="subtle-button" type="button" onClick={() => void unlinkTelegram()} disabled={busy}>
-                  <Unlink size={14} /> Unlink
-                </button>
+                <div className="delivery-email-address">
+                  <div className="delivery-email-address-copy">
+                    <span>Private Telegram chat</span>
+                    <strong>{settings.telegram.username ? `@${settings.telegram.username}` : 'Connected'}</strong>
+                  </div>
+                  <button
+                    className="delivery-email-icon-button"
+                    type="button"
+                    aria-label="Unlink Telegram"
+                    title="Unlink Telegram"
+                    onClick={() => void unlinkTelegram()}
+                    disabled={busy}
+                  >
+                    <Unlink size={15} />
+                  </button>
+                </div>
               ) : (
-                <button className="subtle-button" type="button" onClick={() => void linkTelegram()} disabled={busy || !settings.telegram.configured}>
-                  <Bell size={14} /> Link Telegram
-                </button>
-              )}
-              {telegramLinkUrl && (
-                <a href={telegramLinkUrl} target="_blank" rel="noreferrer">
-                  Open private bot chat <ExternalLink size={12} />
-                </a>
+                <>
+                  {!settings.telegram.configured && (
+                    <p className="delivery-email-config-note">
+                      Configure TELEGRAM_BOT_TOKEN and TELEGRAM_BOT_USERNAME for the API and worker, set the same WORKER_INGEST_TOKEN in both, and enable ALERT_DELIVERY_ENABLED=true.
+                    </p>
+                  )}
+                  <div className="delivery-email-actions">
+                    <button className="subtle-button" type="button" onClick={() => void linkTelegram()} disabled={busy || telegramLinkPending || !settings.telegram.configured}>
+                      {telegramLinkPending ? <LoaderCircle className="telegram-link-button-spinner" size={14} /> : <Bell size={14} />}
+                      {telegramLinkPending ? 'Waiting for Telegram' : 'Open Telegram to link'}
+                    </button>
+                  </div>
+                  {telegramLinkPending && (
+                    <span className="telegram-link-waiting" role="status">
+                      <LoaderCircle size={14} /> Press Start in Telegram. SignalDesk will confirm automatically.
+                    </span>
+                  )}
+                  {telegramLinkUrl && (
+                    <a href={telegramLinkUrl} target="_blank" rel="noreferrer">
+                      Open private bot chat <ExternalLink size={12} />
+                    </a>
+                  )}
+                </>
               )}
             </section>
           </div>
@@ -274,7 +583,7 @@ export function AlertDeliverySettings() {
           <div className="delivery-channel-lists">
             {settings.people.length > 0 && (
               <section>
-                <h3>Private people</h3>
+                <h3>Private traders</h3>
                 <ul>{settings.people.map((person) => renderChannels('person', person))}</ul>
               </section>
             )}
@@ -292,20 +601,6 @@ export function AlertDeliverySettings() {
             )}
           </div>
 
-          <section className="delivery-history">
-            <h3>Recent external delivery status</h3>
-            {deliveries.length ? (
-              <ul>
-                {deliveries.slice(0, 12).map((delivery) => (
-                  <li key={delivery.id}>
-                    <span>{delivery.channel} · {delivery.sourceType.replaceAll('_', ' ')}</span>
-                    <span className="monitoring-status">{prettyStatus(delivery.status)}</span>
-                    {delivery.lastErrorCode && <small>{prettyStatus(delivery.lastErrorCode)}</small>}
-                  </li>
-                ))}
-              </ul>
-            ) : <span className="catalog-empty">No external deliveries queued.</span>}
-          </section>
         </>
       )}
     </section>
