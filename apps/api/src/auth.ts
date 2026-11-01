@@ -596,7 +596,15 @@ function pruneXOAuthStates() {
 }
 
 function redirectToXAuthResult(reply: FastifyReply, result: string) {
+  let callbackOrigin: string | null = null;
+  try {
+    if (process.env.X_OAUTH_REDIRECT_URI)
+      callbackOrigin = new URL(process.env.X_OAUTH_REDIRECT_URI).origin;
+  } catch {
+    callbackOrigin = null;
+  }
   const baseUrl = (
+    callbackOrigin ??
     process.env.APP_BASE_URL ??
     process.env.WEB_ORIGINS?.split(',')[0] ??
     'http://localhost:3000'
