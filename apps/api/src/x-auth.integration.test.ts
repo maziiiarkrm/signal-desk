@@ -53,7 +53,7 @@ describeDatabase('X OAuth sign-in PostgreSQL/API integration', () => {
     });
     expect(start.statusCode).toBe(200);
     const authorizeUrl = new URL(start.json().data.authorizationUrl as string);
-    expect(authorizeUrl.searchParams.get('scope')).toBe('users.read');
+    expect(authorizeUrl.searchParams.get('scope')).toBe('tweet.read users.read');
     expect(authorizeUrl.searchParams.get('code_challenge_method')).toBe('S256');
     const oauthStateCookie = String(start.headers['set-cookie']).split(';')[0]!;
 

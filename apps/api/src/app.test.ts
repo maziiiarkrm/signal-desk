@@ -47,7 +47,7 @@ describe('API integration', () => {
     expect(response.statusCode).toBe(200);
     const authorizationUrl = new URL(response.json().data.authorizationUrl);
     expect(authorizationUrl.origin).toBe('https://x.com');
-    expect(authorizationUrl.searchParams.get('scope')).toBe('users.read');
+    expect(authorizationUrl.searchParams.get('scope')).toBe('tweet.read users.read');
     expect(authorizationUrl.searchParams.get('code_challenge_method')).toBe('S256');
     expect(authorizationUrl.searchParams.get('state')).toHaveLength(43);
     expect(response.json().data.callbackOrigin).toBe('http://localhost:3000');

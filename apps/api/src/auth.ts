@@ -131,7 +131,7 @@ export function registerAuthRoutes(
       response_type: 'code',
       client_id: config.clientId,
       redirect_uri: config.redirectUri,
-      scope: 'users.read',
+      scope: 'tweet.read users.read',
       state,
       code_challenge: challenge,
       code_challenge_method: 'S256',
