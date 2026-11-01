@@ -5,11 +5,13 @@ import { useRouter } from 'next/navigation';
 import React from 'react';
 import { useEffect, useId, useState, type CSSProperties, type FormEvent } from 'react';
 import {
+  ArrowRight,
   Activity,
   Bell,
   ExternalLink,
   Search,
   ShieldCheck,
+  Sparkles,
   Wallet,
 } from 'lucide-react';
 import { ProviderStatus } from './provider-status';
@@ -245,6 +247,7 @@ export function ResearchWorkspace({
                           >
                             <img src="/fomo-logo.png" alt="" className="provider-tab-logo" />
                             FOMO
+                            <span className="provider-soon-badge">Soon</span>
                           </button>
                           <button
                             type="button"
@@ -253,6 +256,7 @@ export function ResearchWorkspace({
                           >
                             <img src="/pumpfun-logo.png" alt="" className="provider-tab-logo" />
                             Pump.fun
+                            <span className="provider-soon-badge">Soon</span>
                           </button>
                         </div>
                         <form className="discover-search-form" onSubmit={submitSearch}>
@@ -271,9 +275,27 @@ export function ResearchWorkspace({
                             Search
                           </button>
                         </form>
-                        <p className="lookup-unavailable-note" role="status">
-                          Trader profile search is coming soon.
-                        </p>
+                        <div className="lookup-coming-soon" role="status">
+                          <div className="lookup-coming-soon-icon">
+                            <Sparkles size={18} />
+                          </div>
+                          <div className="lookup-coming-soon-copy">
+                            <span className="lookup-coming-soon-kicker">Coming soon</span>
+                            <h2>Trader discovery is on the way</h2>
+                            <p>
+                              FOMO and Pump.fun profile search will be available here. Wallet lookup is ready now.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            className="lookup-coming-soon-action"
+                            onClick={() => selectLookupMode('wallet')}
+                          >
+                            <Wallet size={15} />
+                            <span>Look up a wallet</span>
+                            <ArrowRight size={15} />
+                          </button>
+                        </div>
                       </>
                     ) : (
                       <>
@@ -480,7 +502,8 @@ function LookupModeTabs({
         aria-pressed={selected === 'trader'}
         onClick={() => onSelect('trader')}
       >
-        Trader profile
+        <span>Trader profile</span>
+        <span className="lookup-mode-soon" aria-hidden="true">Coming soon</span>
       </button>
       <button
         type="button"

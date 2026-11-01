@@ -118,7 +118,7 @@ describe('unified research lookup', () => {
     await waitFor(() => expect(router.push).toHaveBeenCalledWith('/discover?mode=trader'));
   });
 
-  it('keeps trader mode available but disables unsupported FOMO and Pump.fun search controls', () => {
+  it('shows trader profile as coming soon and offers wallet lookup while disabling provider search', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,
       json: async () => ({ providers: {} }),
@@ -130,7 +130,10 @@ describe('unified research lookup', () => {
     expect(screen.getByRole('button', { name: /^Pump.fun/ }).hasAttribute('disabled')).toBe(true);
     expect(screen.getByRole('textbox', { name: 'Search FOMO trader handle' }).hasAttribute('disabled')).toBe(true);
     expect(screen.getByRole('button', { name: 'Search' }).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByText('Trader profile search is coming soon.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Trader discovery is on the way' })).toBeTruthy();
+    expect(screen.getAllByText('Coming soon').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: /Look up a wallet/ }));
+    expect(screen.getByRole('textbox', { name: 'Paste Solana wallet address' })).toBeTruthy();
   });
 
   it('explains that saving a wallet requires signing in rather than reporting a database failure', async () => {
