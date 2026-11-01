@@ -43,6 +43,10 @@ if (isDatabaseTest) {
     'X_OAUTH_REDIRECT_URI',
     'EMAIL_DELIVERY_ENDPOINT',
     'EMAIL_DELIVERY_TOKEN',
+    'EMAIL_DELIVERY_PROVIDER',
+    'EMAIL_FROM_ADDRESS',
+    'GMAIL_USER',
+    'GMAIL_APP_PASSWORD',
     'TELEGRAM_BOT_TOKEN',
   ])
     process.env[name] = '';

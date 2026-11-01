@@ -2,15 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { renderEmail, renderTelegramMessage } from './messages.js';
 
 describe('alert delivery message templates', () => {
-  it('renders a one-time email verification link with its deadline', () => {
+  it('renders an eight-digit email verification code with its deadline', () => {
     const message = renderEmail({
       template: 'email_verification',
-      verificationUrl: 'https://app.example/verify-email#one-time-token',
+      verificationCode: '00421873',
       expiresAt: '2026-10-31T13:00:00.000Z',
     });
-    expect(message.subject).toContain('Verify');
-    expect(message.text).toContain('one-time-token');
-    expect(message.html).toContain('expires in one hour');
+    expect(message.subject).toContain('verification code');
+    expect(message.text).toContain('00421873');
+    expect(message.text).toContain('Do not share it with anyone');
+    expect(message.html).toContain('Confirm your email address');
+    expect(message.html).toContain('00421873');
+    expect(message.html).toContain('10 minutes');
   });
 
   it('escapes holder-provided display values before rendering HTML', () => {

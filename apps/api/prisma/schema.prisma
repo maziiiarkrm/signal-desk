@@ -466,6 +466,7 @@ model EmailVerificationChallenge {
   userId     String    @db.Uuid
   email      String    @db.VarChar(320)
   tokenHash  String    @unique @db.Char(64)
+  attemptCount Int     @default(0)
   expiresAt  DateTime
   consumedAt DateTime?
   createdAt  DateTime  @default(now())

@@ -16,10 +16,15 @@ describeDatabase('alert delivery PostgreSQL/API integration', () => {
   const previousBotToken = process.env.TELEGRAM_BOT_TOKEN;
   const previousBotUsername = process.env.TELEGRAM_BOT_USERNAME;
   const previousDeliveryEnabled = process.env.ALERT_DELIVERY_ENABLED;
+  const previousEmailEndpoint = process.env.EMAIL_DELIVERY_ENDPOINT;
+  const previousEmailToken = process.env.EMAIL_DELIVERY_TOKEN;
+  const previousEmailFrom = process.env.EMAIL_FROM_ADDRESS;
+  const previousEmailProvider = process.env.EMAIL_DELIVERY_PROVIDER;
+  const createdUserIds: string[] = [];
 
   afterAll(async () => {
     await app?.close();
-    await db.user.deleteMany({ where: { email: { in: [emailA, emailB] } } });
+    await db.user.deleteMany({ where: { id: { in: createdUserIds } } });
     await db.$disconnect();
     if (previousWorkerToken === undefined) delete process.env.WORKER_INGEST_TOKEN;
     else process.env.WORKER_INGEST_TOKEN = previousWorkerToken;
@@ -30,6 +35,14 @@ describeDatabase('alert delivery PostgreSQL/API integration', () => {
     if (previousDeliveryEnabled === undefined)
       delete process.env.ALERT_DELIVERY_ENABLED;
     else process.env.ALERT_DELIVERY_ENABLED = previousDeliveryEnabled;
+    if (previousEmailEndpoint === undefined) delete process.env.EMAIL_DELIVERY_ENDPOINT;
+    else process.env.EMAIL_DELIVERY_ENDPOINT = previousEmailEndpoint;
+    if (previousEmailToken === undefined) delete process.env.EMAIL_DELIVERY_TOKEN;
+    else process.env.EMAIL_DELIVERY_TOKEN = previousEmailToken;
+    if (previousEmailFrom === undefined) delete process.env.EMAIL_FROM_ADDRESS;
+    else process.env.EMAIL_FROM_ADDRESS = previousEmailFrom;
+    if (previousEmailProvider === undefined) delete process.env.EMAIL_DELIVERY_PROVIDER;
+    else process.env.EMAIL_DELIVERY_PROVIDER = previousEmailProvider;
   });
 
   it('verifies email once, gates delivery, scopes settings, and links Telegram privately', async () => {
@@ -38,6 +51,10 @@ describeDatabase('alert delivery PostgreSQL/API integration', () => {
     process.env.TELEGRAM_BOT_TOKEN = 'server-only-test-bot-token';
     process.env.TELEGRAM_BOT_USERNAME = 'SignalDeskIntegrationTestBot';
     process.env.ALERT_DELIVERY_ENABLED = 'true';
+    process.env.EMAIL_DELIVERY_PROVIDER = 'http';
+    process.env.EMAIL_DELIVERY_ENDPOINT = 'https://mailer.example.test/send';
+    process.env.EMAIL_DELIVERY_TOKEN = 'server-only-test-token';
+    process.env.EMAIL_FROM_ADDRESS = 'alerts@example.test';
 
     const register = async (email: string) => {
       const response = await app!.inject({
@@ -46,6 +63,7 @@ describeDatabase('alert delivery PostgreSQL/API integration', () => {
         payload: { email, password: 'correct horse battery staple' },
       });
       expect(response.statusCode).toBe(201);
+      createdUserIds.push(response.json().data.user.id as string);
       return {
         cookie: String(response.headers['set-cookie']).split(';')[0]!,
         csrf: response.json().csrfToken as string,
@@ -86,13 +104,35 @@ describeDatabase('alert delivery PostgreSQL/API integration', () => {
       where: { userId: userA.userId, sourceType: 'email_verification' },
       orderBy: { createdAt: 'desc' },
     });
-    const payload = verificationOutbox.payload as { verificationUrl: string };
-    const token = new URL(payload.verificationUrl).hash.slice(1);
-    expect(token).toHaveLength(43);
+    const payload = verificationOutbox.payload as { verificationCode: string };
+    const code = payload.verificationCode;
+    expect(code).toMatch(/^\d{8}$/);
     const challenge = await db.emailVerificationChallenge.findFirstOrThrow({
       where: { userId: userA.userId },
     });
-    expect(challenge.tokenHash).not.toContain(token);
+    expect(challenge.tokenHash).not.toContain(code);
+    const saveSameEmail = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/auth/email',
+      headers: headers(userA),
+      payload: { email: emailA },
+    });
+    expect(saveSameEmail.statusCode).toBe(200);
+    expect(saveSameEmail.json().data).toMatchObject({
+      email: emailA,
+      status: 'verification_code_pending',
+      verificationPending: true,
+    });
+    const wrongCode = code === '00000000' ? '00000001' : '00000000';
+    const invalidCode = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/email/verify',
+      headers: headers(userA),
+      payload: { code: wrongCode },
+    });
+    expect(invalidCode.statusCode).toBe(400);
+    expect(await db.emailVerificationChallenge.findUnique({ where: { id: challenge.id } }))
+      .toMatchObject({ attemptCount: 1 });
 
     const holderOutbox = await db.deliveryOutbox.create({
       data: {
@@ -124,13 +164,15 @@ describeDatabase('alert delivery PostgreSQL/API integration', () => {
     const verify = await app.inject({
       method: 'POST',
       url: '/api/v1/auth/email/verify',
-      payload: { token },
+      headers: headers(userA),
+      payload: { code },
     });
     expect(verify.statusCode).toBe(200);
     const replay = await app.inject({
       method: 'POST',
       url: '/api/v1/auth/email/verify',
-      payload: { token },
+      headers: headers(userA),
+      payload: { code },
     });
     expect(replay.statusCode).toBe(400);
     expect(
@@ -212,26 +254,54 @@ describeDatabase('alert delivery PostgreSQL/API integration', () => {
     expect(delivered.statusCode).toBe(200);
 
     const changedEmail = `delivery-changed-${randomUUID()}@example.test`;
+    await db.emailVerificationChallenge.updateMany({
+      where: { userId: userA.userId, consumedAt: null },
+      data: { createdAt: new Date(Date.now() - 61_000) },
+    });
     const emailChange = await app.inject({
       method: 'PATCH',
       url: '/api/v1/auth/email',
       headers: headers(userA),
-      payload: {
-        email: changedEmail,
-        password: 'correct horse battery staple',
-      },
+      payload: { email: changedEmail },
     });
-    expect(emailChange.statusCode).toBe(200);
+    expect(emailChange.statusCode).toBe(202);
     expect(emailChange.json().data).toMatchObject({
       email: changedEmail,
       emailVerified: false,
+      status: 'verification_code_sent',
     });
     expect(
       await db.user.findUnique({ where: { id: userA.userId } }),
     ).toMatchObject({ email: changedEmail, emailVerifiedAt: null });
     expect(
-      await db.emailVerificationChallenge.count({ where: { userId: userA.userId } }),
+      await db.emailVerificationChallenge.count({
+        where: { userId: userA.userId, email: changedEmail, consumedAt: null },
+      }),
     ).toBe(1);
+
+    const unsentEmail = `delivery-unsent-${randomUUID()}@example.test`;
+    await db.emailVerificationChallenge.updateMany({
+      where: { userId: userB.userId, consumedAt: null },
+      data: { createdAt: new Date(Date.now() - 61_000) },
+    });
+    const configuredEmailEndpoint = process.env.EMAIL_DELIVERY_ENDPOINT;
+    process.env.EMAIL_DELIVERY_ENDPOINT = '';
+    const savedWithoutSender = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/auth/email',
+      headers: headers(userB),
+      payload: { email: unsentEmail },
+    });
+    process.env.EMAIL_DELIVERY_ENDPOINT = configuredEmailEndpoint;
+    expect(savedWithoutSender.statusCode).toBe(200);
+    expect(savedWithoutSender.json().data).toMatchObject({
+      email: unsentEmail,
+      status: 'email_saved',
+      verificationPending: false,
+    });
+    expect(
+      await db.emailVerificationChallenge.count({ where: { userId: userB.userId } }),
+    ).toBe(0);
 
     const linkChallenge = await app.inject({
       method: 'POST',

@@ -91,6 +91,40 @@ describeDatabase('X OAuth sign-in PostgreSQL/API integration', () => {
       address: null,
       verified: false,
     });
+
+    const csrfResponse = await app.inject({
+      method: 'GET',
+      url: '/api/v1/auth/csrf',
+      headers: { ...serverAuth, cookie: sessionCookie },
+    });
+    const contactEmail = `contact-${xUserId}@example.test`;
+    const contactHeaders = {
+      ...serverAuth,
+      cookie: sessionCookie,
+      'x-csrf-token': csrfResponse.json().data.csrfToken as string,
+      'content-type': 'application/json',
+    };
+    const savedContact = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/auth/email',
+      headers: contactHeaders,
+      payload: { email: contactEmail },
+    });
+    expect(savedContact.statusCode).toBe(200);
+    expect(savedContact.json().data).toMatchObject({ email: contactEmail, emailVerified: false });
+
+    const removedContact = await app.inject({
+      method: 'DELETE',
+      url: '/api/v1/auth/email',
+      headers: contactHeaders,
+    });
+    expect(removedContact.statusCode).toBe(200);
+    expect(removedContact.json().data).toMatchObject({ email: null, emailRemoved: true });
+    const identity = await db.xOAuthAccount.findUniqueOrThrow({ where: { xUserId } });
+    expect(await db.user.findUnique({ where: { id: identity.userId } })).toMatchObject({
+      email: `x-${xUserId}@accounts.signaldesk.invalid`,
+      emailVerifiedAt: null,
+    });
     expect(authFetcher).toHaveBeenCalledTimes(2);
   });
 });

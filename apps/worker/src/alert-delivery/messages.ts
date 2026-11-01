@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 const payloadSchema = z.object({
   template: z.enum(['email_verification', 'holder_activity', 'combo_event']),
-  verificationUrl: z.string().url().optional(),
+  verificationCode: z.string().regex(/^\d{8}$/).optional(),
   expiresAt: z.string().datetime().optional(),
   holderLabel: z.string().max(128).optional(),
   holderKind: z.enum(['person', 'wallet']).optional(),
@@ -54,11 +54,24 @@ export function renderEmail(payload: unknown): RenderedEmail {
   const input = payloadSchema.parse(payload);
   let subject: string;
   let text: string;
+  let html: string | undefined;
 
   if (input.template === 'email_verification') {
-    if (!input.verificationUrl) throw new Error('EMAIL_TEMPLATE_DATA_MISSING');
-    subject = 'Verify your Signal Desk email';
-    text = `Verify this account email by opening the link below. It expires in one hour.\n\n${input.verificationUrl}`;
+    if (!input.verificationCode) throw new Error('EMAIL_TEMPLATE_DATA_MISSING');
+    subject = 'Your Signal Desk verification code';
+    text = [
+      'Confirm your email address',
+      '',
+      'Enter this code in Settings > Alert delivery to confirm this address and enable email alerts:',
+      '',
+      input.verificationCode,
+      '',
+      'This code expires in 10 minutes. Do not share it with anyone.',
+      "If you didn't request this, you can safely ignore this email.",
+      '',
+      'Signal Desk · Automated message',
+    ].join('\n');
+    html = renderVerificationHtml(input.verificationCode);
   } else if (input.template === 'holder_activity') {
     const action = input.side === 'sell' ? 'sold' : 'bought';
     const coin = input.coinName || input.coinAddress || 'a selected coin';
@@ -94,8 +107,52 @@ export function renderEmail(payload: unknown): RenderedEmail {
   return {
     subject,
     text,
-    html: `<div style="font-family: sans-serif; white-space: pre-line"><p>${escapeHtml(text)}</p></div>`,
+    html: html ?? `<div style="font-family: sans-serif; white-space: pre-line"><p>${escapeHtml(text)}</p></div>`,
   };
+}
+
+function renderVerificationHtml(code: string) {
+  const safeCode = escapeHtml(code);
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Your Signal Desk verification code</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#f3f5f4;color:#17211d;font-family:Arial,Helvetica,sans-serif;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f3f5f4;">
+      <tr>
+        <td align="center" style="padding:36px 16px;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:560px;background-color:#ffffff;border:1px solid #e3e8e4;border-radius:12px;">
+            <tr>
+              <td style="padding:24px 32px;border-bottom:1px solid #edf0ed;">
+                <p style="margin:0;color:#17211d;font-size:15px;font-weight:700;letter-spacing:1.2px;">SIGNAL DESK</p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:32px;">
+                <p style="margin:0 0 10px;color:#5b7664;font-size:11px;font-weight:700;letter-spacing:1.1px;text-transform:uppercase;">Email verification</p>
+                <h1 style="margin:0 0 14px;color:#17211d;font-size:25px;line-height:1.3;font-weight:650;">Confirm your email address</h1>
+                <p style="margin:0 0 22px;color:#53615a;font-size:15px;line-height:1.65;">Enter this code in <strong>Settings &rsaquo; Alert delivery</strong> to confirm this address and enable email alerts.</p>
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 18px;background-color:#f3f7ed;border:1px solid #e2ebd7;border-radius:8px;">
+                  <tr>
+                    <td align="center" style="padding:20px 12px;color:#263b2c;font-family:Arial,Helvetica,sans-serif;font-size:32px;font-weight:700;letter-spacing:8px;line-height:1.2;">${safeCode}</td>
+                  </tr>
+                </table>
+                <p style="margin:0 0 8px;color:#53615a;font-size:13px;line-height:1.6;">This code expires in <strong>10 minutes</strong>. For your security, do not share it with anyone.</p>
+                <p style="margin:0;color:#6e7973;font-size:13px;line-height:1.6;">If you didn&rsquo;t request this, you can safely ignore this email.</p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:18px 32px;border-top:1px solid #edf0ed;color:#87918b;font-size:11px;line-height:1.5;">Signal Desk &middot; Automated account security message</td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
 }
 
 export function renderTelegramMessage(payload: unknown) {

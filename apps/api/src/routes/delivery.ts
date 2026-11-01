@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { requireUser } from '../auth.js';
+import { isEmailSenderConfigured } from '../delivery/email-config.js';
 import { hasValidWorkerToken } from '../security.js';
 
 const claimQuerySchema = z.object({
@@ -132,7 +133,7 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
   app.get('/api/v1/delivery/preferences', async (request, reply) => {
     const user = await requireUser(request, reply, prisma);
     if (!user) return;
-    const [people, wallets, combos, personPreferences, walletPreferences, telegram] =
+    const [people, wallets, combos, personPreferences, walletPreferences, telegram, emailChallenge] =
       await Promise.all([
         prisma.watchlistPerson.findMany({
           where: { userId: user.id },
@@ -155,6 +156,16 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
           where: { userId: user.id },
           select: { username: true, linkedAt: true },
         }),
+        prisma.emailVerificationChallenge.findFirst({
+          where: {
+            userId: user.id,
+            email: user.email,
+            consumedAt: null,
+            attemptCount: { lt: 5 },
+            expiresAt: { gt: new Date() },
+          },
+          select: { id: true },
+        }),
       ]);
     const byPerson = new Map(personPreferences.map((item) => [item.personId, item]));
     const byWallet = new Map(walletPreferences.map((item) => [item.walletId, item]));
@@ -166,17 +177,15 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
         email: {
           address: notificationEmail,
           verified: notificationEmail !== null && Boolean(user.emailVerifiedAt),
-          configured: Boolean(
-            process.env.EMAIL_DELIVERY_ENDPOINT &&
-              process.env.EMAIL_DELIVERY_TOKEN &&
-              process.env.EMAIL_FROM_ADDRESS &&
-              process.env.ALERT_DELIVERY_ENABLED === 'true',
-          ),
+          canRemove: Boolean(user.xOAuthAccount),
+          configured: isEmailSenderConfigured(),
+          verificationPending: Boolean(emailChallenge),
         },
         telegram: {
           configured: Boolean(
             process.env.TELEGRAM_BOT_USERNAME &&
               process.env.TELEGRAM_BOT_TOKEN &&
+              process.env.WORKER_INGEST_TOKEN &&
               process.env.ALERT_DELIVERY_ENABLED === 'true',
           ),
           linked: Boolean(telegram),

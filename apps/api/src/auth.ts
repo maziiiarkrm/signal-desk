@@ -1,14 +1,17 @@
 import argon2 from 'argon2';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Prisma, type PrismaClient, type User } from '@prisma/client';
 import { z } from 'zod';
+import { isEmailSenderConfigured } from './delivery/email-config.js';
 import { enqueueDelivery } from './delivery/outbox.js';
 
 const SESSION_COOKIE = 'cti_session';
 const X_OAUTH_STATE_COOKIE = 'cti_x_oauth_state';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const X_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const EMAIL_CODE_TTL_MS = 10 * 60 * 1000;
+const EMAIL_CODE_MAX_ATTEMPTS = 5;
 const credentialsSchema = z.object({
   email: z
     .string()
@@ -18,7 +21,7 @@ const credentialsSchema = z.object({
     .transform((email) => email.toLowerCase()),
   password: z.string().min(12).max(128),
 });
-const emailVerificationSchema = z.object({ token: z.string().min(32).max(128) });
+const emailVerificationSchema = z.object({ code: z.string().regex(/^\d{8}$/) });
 const loginAttempts = new Map<string, { startedAt: number; count: number }>();
 const pendingXOAuthStates = new Map<
   string,
@@ -269,49 +272,80 @@ export function registerAuthRoutes(
   });
 
   app.post('/api/v1/auth/email/verify', async (request, reply) => {
-    const { token } = emailVerificationSchema.parse(request.body);
+    const user = await requireUser(request, reply, prisma, true);
+    if (!user) return;
+    const { code } = emailVerificationSchema.parse(request.body);
     const now = new Date();
-    const verified = await prisma.$transaction(async (transaction) => {
-      const challenge = await transaction.emailVerificationChallenge.findUnique({
-        where: { tokenHash: hashToken(token) },
-        include: { user: { select: { id: true, email: true } } },
-      });
-      if (
-        !challenge ||
-        challenge.consumedAt ||
-        challenge.expiresAt <= now ||
-        challenge.email !== challenge.user.email
-      )
-        return false;
-      const consumed = await transaction.emailVerificationChallenge.updateMany({
+    const outcome = await prisma.$transaction(async (transaction) => {
+      const challenge = await transaction.emailVerificationChallenge.findFirst({
         where: {
-          id: challenge.id,
+          userId: user.id,
+          email: user.email,
           consumedAt: null,
           expiresAt: { gt: now },
         },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (!challenge) return 'invalid' as const;
+      if (challenge.attemptCount >= EMAIL_CODE_MAX_ATTEMPTS) return 'locked' as const;
+
+      const expectedHash = Buffer.from(hashEmailVerificationCode(challenge.id, code), 'hex');
+      const storedHash = Buffer.from(challenge.tokenHash.trim(), 'hex');
+      const matches = expectedHash.length === storedHash.length && timingSafeEqual(expectedHash, storedHash);
+      if (!matches) {
+        const attempt = await transaction.emailVerificationChallenge.updateMany({
+          where: {
+            id: challenge.id,
+            consumedAt: null,
+            attemptCount: { lt: EMAIL_CODE_MAX_ATTEMPTS },
+          },
+          data: { attemptCount: { increment: 1 } },
+        });
+        return attempt.count && challenge.attemptCount + 1 < EMAIL_CODE_MAX_ATTEMPTS
+          ? 'invalid' as const
+          : 'locked' as const;
+      }
+
+      const consumed = await transaction.emailVerificationChallenge.updateMany({
+        where: {
+          id: challenge.id,
+          userId: user.id,
+          email: user.email,
+          consumedAt: null,
+          expiresAt: { gt: now },
+          attemptCount: { lt: EMAIL_CODE_MAX_ATTEMPTS },
+        },
         data: { consumedAt: now },
       });
-      if (!consumed.count) return false;
+      if (!consumed.count) return 'invalid' as const;
       await transaction.user.update({
-        where: { id: challenge.userId },
+        where: { id: user.id },
         data: { emailVerifiedAt: now },
       });
       await transaction.deliveryOutbox.updateMany({
         where: {
-          userId: challenge.userId,
+          userId: user.id,
           channel: 'email',
           status: 'blocked',
           lastErrorCode: 'UNVERIFIED_EMAIL',
         },
         data: { status: 'pending', lastErrorCode: null, nextAttemptAt: now },
       });
-      return true;
+      return 'verified' as const;
     });
-    if (!verified)
+    if (outcome === 'locked')
+      return reply.status(429).send({
+        error: {
+          code: 'EMAIL_VERIFICATION_ATTEMPTS_EXCEEDED',
+          message: 'Too many incorrect codes. Request a new verification code.',
+          requestId: request.id,
+        },
+      });
+    if (outcome !== 'verified')
       return reply.status(400).send({
         error: {
           code: 'EMAIL_VERIFICATION_INVALID',
-          message: 'The verification link is invalid, expired, or already used.',
+          message: 'The verification code is invalid, expired, or already used.',
           requestId: request.id,
         },
       });
@@ -321,6 +355,22 @@ export function registerAuthRoutes(
   app.post('/api/v1/auth/email/verification', async (request, reply) => {
     const user = await requireUser(request, reply, prisma, true);
     if (!user) return;
+    if (user.email.endsWith('@accounts.signaldesk.invalid'))
+      return reply.status(400).send({
+        error: {
+          code: 'EMAIL_NOT_CONFIGURED',
+          message: 'Add a notification email address before requesting a code.',
+          requestId: request.id,
+        },
+      });
+    if (!isEmailSenderConfigured())
+      return reply.status(503).send({
+        error: {
+          code: 'EMAIL_SENDER_UNCONFIGURED',
+          message: 'Email delivery is not configured on the server yet.',
+          requestId: request.id,
+        },
+      });
     if (user.emailVerifiedAt)
       return reply.status(409).send({
         error: {
@@ -332,6 +382,8 @@ export function registerAuthRoutes(
     const recentChallenge = await prisma.emailVerificationChallenge.findFirst({
       where: {
         userId: user.id,
+        consumedAt: null,
+        attemptCount: { lt: EMAIL_CODE_MAX_ATTEMPTS },
         createdAt: { gt: new Date(Date.now() - 60_000) },
       },
       select: { id: true },
@@ -340,73 +392,131 @@ export function registerAuthRoutes(
       return reply.status(429).send({
         error: {
           code: 'EMAIL_VERIFICATION_RATE_LIMITED',
-          message: 'Wait a minute before requesting another verification email.',
+          message: 'Wait a minute after your last code before requesting another one.',
           requestId: request.id,
         },
       });
     await prisma.$transaction((transaction) =>
       createEmailVerificationDelivery(transaction, user.id, user.email),
     );
-    return reply.status(202).send({ data: { status: 'pending' } });
+    return reply.status(202).send({ data: { email: user.email, status: 'verification_code_sent' } });
+  });
+
+  app.delete('/api/v1/auth/email', async (request, reply) => {
+    const user = await requireUser(request, reply, prisma, true);
+    if (!user) return;
+    if (!user.xOAuthAccount)
+      return reply.status(409).send({
+        error: {
+          code: 'EMAIL_CONTACT_REMOVAL_UNSUPPORTED',
+          message: 'Only X accounts can remove their notification email.',
+          requestId: request.id,
+        },
+      });
+
+    const syntheticEmail = `x-${user.xOAuthAccount.xUserId}@accounts.signaldesk.invalid`;
+    await prisma.$transaction(async (transaction) => {
+      await supersedeEmailVerificationChallenges(transaction, user.id);
+      await transaction.user.update({
+        where: { id: user.id },
+        data: { email: syntheticEmail, emailVerifiedAt: null },
+      });
+      await Promise.all([
+        transaction.personDeliveryPreference.updateMany({
+          where: { userId: user.id },
+          data: { emailEnabled: false },
+        }),
+        transaction.walletDeliveryPreference.updateMany({
+          where: { userId: user.id },
+          data: { emailEnabled: false },
+        }),
+        transaction.comboWatchlist.updateMany({
+          where: { userId: user.id },
+          data: { emailEnabled: false },
+        }),
+        transaction.deliveryOutbox.updateMany({
+          where: {
+            userId: user.id,
+            channel: 'email',
+            sourceType: { not: 'email_verification' },
+            status: { in: ['pending', 'processing'] },
+          },
+          data: {
+            status: 'blocked',
+            lastErrorCode: 'EMAIL_CONTACT_REMOVED',
+            leaseExpiresAt: null,
+          },
+        }),
+      ]);
+    });
+    return { data: { email: null, emailVerified: false, emailRemoved: true } };
   });
 
   app.patch('/api/v1/auth/email', async (request, reply) => {
     const user = await requireUser(request, reply, prisma, true);
     if (!user) return;
-    const input = z
-      .object({ email: credentialsSchema.shape.email, password: z.string().min(12).max(128) })
-      .strict()
-      .parse(request.body);
-    let passwordMatches = false;
-    try {
-      passwordMatches = await argon2.verify(user.passwordHash, input.password);
-    } catch {
-      passwordMatches = false;
-    }
-    if (!passwordMatches)
-      return reply.status(401).send({
-        error: {
-          code: 'INVALID_CREDENTIALS',
-          message: 'The current password is incorrect.',
-          requestId: request.id,
+    const input = z.object({ email: credentialsSchema.shape.email }).strict().parse(request.body);
+    const emailUnchanged = input.email === user.email;
+    if (emailUnchanged && user.emailVerifiedAt)
+      return { data: { email: user.email, emailVerified: true, status: 'unchanged' } };
+    const codeSending = isEmailSenderConfigured();
+    if (emailUnchanged && !codeSending) {
+      const pendingChallenge = await prisma.emailVerificationChallenge.findFirst({
+        where: {
+          userId: user.id,
+          email: user.email,
+          consumedAt: null,
+          attemptCount: { lt: EMAIL_CODE_MAX_ATTEMPTS },
+          expiresAt: { gt: new Date() },
+        },
+        select: { id: true },
+      });
+      return reply.status(200).send({
+        data: {
+          email: user.email,
+          emailVerified: false,
+          status: pendingChallenge ? 'verification_code_pending' : 'email_saved',
+          verificationPending: Boolean(pendingChallenge),
         },
       });
-    if (input.email === user.email)
-      return reply.status(400).send({
+    }
+    const recentChallenge = await prisma.emailVerificationChallenge.findFirst({
+      where: {
+        userId: user.id,
+        consumedAt: null,
+        attemptCount: { lt: EMAIL_CODE_MAX_ATTEMPTS },
+        createdAt: { gt: new Date(Date.now() - 60_000) },
+      },
+      select: { id: true },
+    });
+    if (recentChallenge && emailUnchanged)
+      return reply.status(200).send({
+        data: {
+          email: user.email,
+          emailVerified: false,
+          status: 'verification_code_pending',
+          verificationPending: true,
+        },
+      });
+    if (recentChallenge)
+      return reply.status(429).send({
         error: {
-          code: 'EMAIL_UNCHANGED',
-          message: 'Choose a different email address.',
+          code: 'EMAIL_VERIFICATION_RATE_LIMITED',
+          message: 'Wait a minute after your last code before changing the notification email.',
           requestId: request.id,
         },
       });
     try {
       await prisma.$transaction(async (transaction) => {
-        const oldChallenges = await transaction.emailVerificationChallenge.findMany({
-          where: { userId: user.id },
-          select: { id: true },
-        });
-        await transaction.user.update({
-          where: { id: user.id },
-          data: { email: input.email, emailVerifiedAt: null },
-        });
-        if (oldChallenges.length)
-          await transaction.deliveryOutbox.updateMany({
-            where: {
-              userId: user.id,
-              sourceType: 'email_verification',
-              sourceId: { in: oldChallenges.map((challenge) => challenge.id) },
-              status: { in: ['pending', 'processing', 'blocked'] },
-            },
-            data: {
-              status: 'failed',
-              lastErrorCode: 'EMAIL_CHANGED',
-              leaseExpiresAt: null,
-            },
+        if (!emailUnchanged)
+          await transaction.user.update({
+            where: { id: user.id },
+            data: { email: input.email, emailVerifiedAt: null },
           });
-        await transaction.emailVerificationChallenge.deleteMany({
-          where: { userId: user.id },
-        });
-        await createEmailVerificationDelivery(transaction, user.id, input.email);
+        if (codeSending)
+          await createEmailVerificationDelivery(transaction, user.id, input.email);
+        else if (!emailUnchanged)
+          await supersedeEmailVerificationChallenges(transaction, user.id);
       });
     } catch (error) {
       if (isPrismaUniqueError(error))
@@ -419,7 +529,14 @@ export function registerAuthRoutes(
         });
       throw error;
     }
-    return { data: { email: input.email, emailVerified: false } };
+    return reply.status(codeSending ? 202 : 200).send({
+      data: {
+        email: input.email,
+        emailVerified: false,
+        status: codeSending ? 'verification_code_sent' : 'email_saved',
+        verificationPending: codeSending,
+      },
+    });
   });
 }
 
@@ -631,20 +748,19 @@ async function createEmailVerificationDelivery(
   userId: string,
   email: string,
 ) {
-  const token = randomBytes(32).toString('base64url');
+  await supersedeEmailVerificationChallenges(transaction, userId);
+  const now = new Date();
+  const challengeId = randomUUID();
+  const code = randomInt(0, 100_000_000).toString().padStart(8, '0');
   const challenge = await transaction.emailVerificationChallenge.create({
     data: {
+      id: challengeId,
       userId,
       email,
-      tokenHash: hashToken(token),
-      expiresAt: new Date(Date.now() + 60 * 60_000),
+      tokenHash: hashEmailVerificationCode(challengeId, code),
+      expiresAt: new Date(now.getTime() + EMAIL_CODE_TTL_MS),
     },
   });
-  const appBaseUrl = (
-    process.env.APP_BASE_URL ??
-    process.env.WEB_ORIGINS?.split(',')[0] ??
-    'http://localhost:3000'
-  ).replace(/\/$/, '');
   await enqueueDelivery(transaction, {
     userId,
     channel: 'email',
@@ -653,11 +769,46 @@ async function createEmailVerificationDelivery(
     eventKey: `email-verification:${challenge.id}`,
     payload: {
       template: 'email_verification',
-      verificationUrl: `${appBaseUrl}/verify-email#${token}`,
+      verificationCode: code,
       expiresAt: challenge.expiresAt.toISOString(),
     },
   });
   return challenge;
+}
+
+async function supersedeEmailVerificationChallenges(
+  transaction: Prisma.TransactionClient,
+  userId: string,
+) {
+  const previousChallenges = await transaction.emailVerificationChallenge.findMany({
+    where: { userId, consumedAt: null },
+    select: { id: true },
+  });
+  if (!previousChallenges.length) return;
+  await transaction.deliveryOutbox.updateMany({
+    where: {
+      userId,
+      sourceType: 'email_verification',
+      sourceId: { in: previousChallenges.map((challenge) => challenge.id) },
+      status: { in: ['pending', 'processing', 'blocked'] },
+    },
+    data: {
+      status: 'failed',
+      lastErrorCode: 'VERIFICATION_CODE_REPLACED',
+      leaseExpiresAt: null,
+    },
+  });
+  await transaction.emailVerificationChallenge.deleteMany({
+    where: { id: { in: previousChallenges.map((challenge) => challenge.id) } },
+  });
+}
+
+function hashEmailVerificationCode(challengeId: string, code: string) {
+  const pepper =
+    process.env.API_ACCESS_TOKEN?.trim() ||
+    process.env.WORKER_INGEST_TOKEN?.trim() ||
+    'signal-desk-local-email-code';
+  return createHmac('sha256', pepper).update(`${challengeId}:${code}`).digest('hex');
 }
 
 function unauthorized(reply: FastifyReply, request: FastifyRequest) {

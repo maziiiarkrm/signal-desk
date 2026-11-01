@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import nodemailer, { type SendMailOptions } from 'nodemailer';
 import { z } from 'zod';
 import { renderEmail } from './messages.js';
 
@@ -22,10 +24,42 @@ export class EmailDeliveryError extends Error {
   }
 }
 
-function getConfiguration() {
+type GmailTransportOptions = {
+  host: 'smtp.gmail.com';
+  port: 465;
+  secure: true;
+  auth: { user: string; pass: string };
+  connectionTimeout: number;
+  greetingTimeout: number;
+  socketTimeout: number;
+};
+
+type GmailTransport = {
+  sendMail: (message: SendMailOptions) => Promise<{ messageId?: string }>;
+  close?: () => void;
+};
+
+type GmailTransportFactory = (options: GmailTransportOptions) => GmailTransport;
+
+type EmailConfiguration =
+  | { provider: 'http'; endpoint: string; token: string; from: string }
+  | { provider: 'gmail'; user: string; appPassword: string; from: string };
+
+function getConfiguration(): EmailConfiguration | null {
+  const provider = process.env.EMAIL_DELIVERY_PROVIDER?.trim().toLowerCase();
+  const from = process.env.EMAIL_FROM_ADDRESS?.trim();
+  if (!from) return null;
+
+  const gmailUser = process.env.GMAIL_USER?.trim();
+  const gmailAppPassword = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, '');
+  if (provider === 'gmail' || (!provider && (gmailUser || gmailAppPassword))) {
+    if (!gmailUser || !gmailAppPassword) return null;
+    return { provider: 'gmail', user: gmailUser, appPassword: gmailAppPassword, from };
+  }
+  if (provider && provider !== 'http') return null;
+
   const endpoint = process.env.EMAIL_DELIVERY_ENDPOINT?.trim();
   const token = process.env.EMAIL_DELIVERY_TOKEN?.trim();
-  const from = process.env.EMAIL_FROM_ADDRESS?.trim();
   if (!endpoint || !token || !from) return null;
   try {
     const url = new URL(endpoint);
@@ -37,7 +71,7 @@ function getConfiguration() {
   } catch {
     return null;
   }
-  return { endpoint, token, from };
+  return { provider: 'http', endpoint, token, from };
 }
 
 export function isEmailDeliveryConfigured() {
@@ -54,6 +88,7 @@ const providerResponseSchema = z
 export async function sendEmail(
   input: EmailSenderInput,
   fetcher: typeof fetch = fetch,
+  gmailTransportFactory: GmailTransportFactory = (options) => nodemailer.createTransport(options),
 ): Promise<EmailSendResult> {
   const config = getConfiguration();
   if (!config)
@@ -61,8 +96,58 @@ export async function sendEmail(
       'Email delivery is not configured.',
       'EMAIL_UNCONFIGURED',
       false,
-    );
+  );
   const rendered = renderEmail(input.payload);
+  if (config.provider === 'gmail') {
+    const transport = gmailTransportFactory({
+      host: 'smtp.gmail.com',
+      port: 465,
+      secure: true,
+      auth: { user: config.user, pass: config.appPassword },
+      connectionTimeout: 15_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
+    });
+    try {
+      const messageId = createHash('sha256').update(input.idempotencyKey).digest('hex');
+      const result = await transport.sendMail({
+        from: {
+          name:
+            rendered.subject === 'Your Signal Desk verification code'
+              ? 'Signal Desk Verification Code'
+              : 'Signal Desk Alerts',
+          address: config.from,
+        },
+        to: input.to,
+        ...rendered,
+        messageId: `<${messageId}@signal-desk.local>`,
+        headers: { 'X-Idempotency-Key': input.idempotencyKey },
+      });
+      return { providerMessageId: result.messageId ?? null };
+    } catch (error) {
+      const responseCode =
+        typeof error === 'object' && error !== null && 'responseCode' in error &&
+        typeof error.responseCode === 'number'
+          ? error.responseCode
+          : null;
+      const smtpCode =
+        typeof error === 'object' && error !== null && 'code' in error &&
+        typeof error.code === 'string'
+          ? error.code
+          : null;
+      const retryable = responseCode !== null
+        ? responseCode < 500
+        : ['ECONNECTION', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ESOCKET'].includes(smtpCode ?? '');
+      throw new EmailDeliveryError(
+        'Gmail SMTP could not send the message.',
+        retryable ? 'GMAIL_SMTP_UNAVAILABLE' : 'GMAIL_SMTP_REJECTED',
+        retryable,
+      );
+    } finally {
+      transport.close?.();
+    }
+  }
+
   let response: Response;
   try {
     response = await fetcher(config.endpoint, {

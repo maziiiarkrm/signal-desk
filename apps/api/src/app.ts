@@ -5,6 +5,7 @@ import { ZodError } from 'zod';
 import { PrismaClient } from '@prisma/client';
 import { providerStatus } from '@cti/shared';
 import { registerAuthRoutes } from './auth.js';
+import { hasEmailProviderCredentials } from './delivery/email-config.js';
 import { FomoProvider } from './providers/fomo.js';
 import { isFomoConfigured } from './providers/fomo-client.js';
 import {
@@ -51,8 +52,7 @@ export async function createApiApp(
       process.env.HELIUS_API_KEY ||
       process.env.SOLANA_RPC_URL ||
       process.env.ROBINHOOD_RPC_URL ||
-      process.env.EMAIL_DELIVERY_ENDPOINT ||
-      process.env.EMAIL_DELIVERY_TOKEN ||
+      hasEmailProviderCredentials() ||
       process.env.TELEGRAM_BOT_TOKEN ||
       process.env.X_OAUTH_CLIENT_ID ||
       process.env.X_OAUTH_CLIENT_SECRET) &&
