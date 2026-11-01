@@ -81,6 +81,16 @@ describeDatabase('X OAuth sign-in PostgreSQL/API integration', () => {
       displayName: 'Signal User',
       email: null,
     });
+
+    const deliveryPreferences = await app.inject({
+      method: 'GET',
+      url: '/api/v1/delivery/preferences',
+      headers: { ...serverAuth, cookie: sessionCookie },
+    });
+    expect(deliveryPreferences.json().data.email).toMatchObject({
+      address: null,
+      verified: false,
+    });
     expect(authFetcher).toHaveBeenCalledTimes(2);
   });
 });

@@ -72,6 +72,30 @@ describe('AlertDeliverySettings', () => {
     expect(screen.getByText('unverified email')).toBeTruthy();
   });
 
+  it('does not expose an X-only account internal placeholder as its email', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: URL | RequestInfo) => {
+        if (String(input) === '/backend/api/v1/delivery/preferences')
+          return response({
+            data: {
+              ...settings,
+              email: { address: null, verified: false, configured: false },
+            },
+          });
+        if (String(input) === '/backend/api/v1/delivery/status')
+          return response({ data: [] });
+        return response({ data: {} });
+      }),
+    );
+    render(<AlertDeliverySettings />);
+
+    expect(await screen.findByText('No notification email configured')).toBeTruthy();
+    expect(screen.getByText(/Email alerts are unavailable for X-only accounts/)).toBeTruthy();
+    expect(screen.queryByText(/accounts\.signaldesk\.invalid/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send verification link' })).toBeNull();
+  });
+
   it('updates independent holder settings and provides a private Telegram link', async () => {
     const fetchMock = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
       const url = String(input);

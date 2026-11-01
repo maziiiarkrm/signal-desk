@@ -14,7 +14,7 @@ type HolderPreference = {
 };
 
 type DeliverySettings = {
-  email: { address: string; verified: boolean; configured: boolean };
+  email: { address: string | null; verified: boolean; configured: boolean };
   telegram: {
     configured: boolean;
     linked: boolean;
@@ -196,7 +196,7 @@ export function AlertDeliverySettings() {
             type="checkbox"
             aria-label={`Email alerts for ${title}`}
             checked={item.emailEnabled}
-            disabled={busy || loading}
+            disabled={busy || loading || !settings?.email.address}
             onChange={(event) => void updatePreference(path, { emailEnabled: event.target.checked })}
           />
           Email
@@ -218,9 +218,9 @@ export function AlertDeliverySettings() {
   return (
     <section className="delivery-settings panel" aria-busy={busy || loading}>
       <header className="catalog-section-heading">
-        <div>
+        <div className="delivery-heading-copy">
           <h2>Alert delivery</h2>
-          <span>External delivery is separate for each holder and combo. In-app history stays on.</span>
+          <p>External delivery is separate for each holder and combo. In-app history stays on.</p>
         </div>
         <button className="subtle-button" type="button" onClick={() => void load()} disabled={loading}>
           <RefreshCw size={14} /> Refresh
@@ -234,12 +234,15 @@ export function AlertDeliverySettings() {
           <div className="delivery-connection-grid">
             <section>
               <h3>Email</h3>
-              <p>{settings.email.address}</p>
+              <p>{settings.email.address ?? 'No notification email configured'}</p>
               <span className={`monitoring-status ${settings.email.verified ? 'monitoring-live' : 'monitoring-degraded'}`}>
-                {settings.email.verified ? 'verified' : 'verification required'}
+                {settings.email.verified ? 'verified' : settings.email.address ? 'verification required' : 'not configured'}
               </span>
-              {!settings.email.configured && <small>Email sender is not configured; delivery remains queued.</small>}
-              {!settings.email.verified && (
+              {!settings.email.address && (
+                <small>Email alerts are unavailable for X-only accounts; sign-in does not request your email.</small>
+              )}
+              {settings.email.address && !settings.email.configured && <small>Email sender is not configured; delivery remains queued.</small>}
+              {settings.email.address && !settings.email.verified && (
                 <button className="subtle-button" type="button" onClick={() => void resendVerification()} disabled={busy}>
                   Send verification link
                 </button>

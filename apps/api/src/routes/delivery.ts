@@ -158,11 +158,14 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
       ]);
     const byPerson = new Map(personPreferences.map((item) => [item.personId, item]));
     const byWallet = new Map(walletPreferences.map((item) => [item.walletId, item]));
+    const notificationEmail = user.email.endsWith('@accounts.signaldesk.invalid')
+      ? null
+      : user.email;
     return {
       data: {
         email: {
-          address: user.email,
-          verified: Boolean(user.emailVerifiedAt),
+          address: notificationEmail,
+          verified: notificationEmail !== null && Boolean(user.emailVerifiedAt),
           configured: Boolean(
             process.env.EMAIL_DELIVERY_ENDPOINT &&
               process.env.EMAIL_DELIVERY_TOKEN &&
