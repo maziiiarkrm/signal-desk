@@ -12,6 +12,19 @@ type ExplorerHolding = {
   symbol: string | null;
   quantity: string;
   decimals: number;
+  usdPrice: number | null;
+  usdValue: number | null;
+  priceSource: string | null;
+  priceObservedAt: string | null;
+};
+
+type ExplorerBalance = {
+  symbol: string;
+  quantity: string;
+  usdPrice: number | null;
+  usdValue: number | null;
+  priceSource: string | null;
+  priceObservedAt: string | null;
 };
 
 type ExplorerActivity = {
@@ -26,8 +39,16 @@ type ExplorerData = {
   provider: string;
   status: 'available' | 'partial' | 'unconfigured' | 'unavailable';
   observedAt: string;
-  nativeBalance: { symbol: string; quantity: string } | null;
+  nativeBalance: ExplorerBalance | null;
   tokenHoldings: ExplorerHolding[];
+  valuation: {
+    status: 'available' | 'partial' | 'unavailable';
+    totalUsdValue: number | null;
+    pricedAssetCount: number;
+    unpricedAssetCount: number;
+    tokenBalancesComplete: boolean;
+    checkedAt: string;
+  };
   recentActivity: ExplorerActivity[];
   capabilities: {
     nativeBalance: string;
@@ -53,6 +74,7 @@ function parseExplorerData(payload: unknown): ExplorerData | null {
     typeof data.provider !== 'string' ||
     !Array.isArray(data.tokenHoldings) ||
     !Array.isArray(data.recentActivity) ||
+    !isRecord(data.valuation) ||
     !isRecord(data.capabilities) ||
     typeof data.message !== 'string'
   )
@@ -70,6 +92,43 @@ function statusClass(status: ExplorerData['status']) {
     : status === 'partial'
       ? 'monitoring-degraded'
       : 'monitoring-unconfigured';
+}
+
+function formatUsd(value: number | null) {
+  if (value === null || !Number.isFinite(value)) return 'Unpriced';
+  const digits = value === 0 ? 2 : value < 0.01 ? 8 : value < 1 ? 4 : 2;
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: Math.min(digits, 2),
+    maximumFractionDigits: digits,
+  }).format(value);
+}
+
+function formatUnitPrice(value: number | null) {
+  if (value === null || !Number.isFinite(value)) return 'No reliable quote';
+  return `${new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    maximumSignificantDigits: 6,
+  }).format(value)} each`;
+}
+
+function shortAddress(address: string) {
+  return address.length > 18 ? `${address.slice(0, 8)}…${address.slice(-6)}` : address;
+}
+
+function priceSourceLabel(source: string | null) {
+  switch (source) {
+    case 'coinbase-spot':
+      return 'Coinbase spot';
+    case 'helius-das':
+      return 'Helius DAS';
+    case 'robinhood-stock-token-api':
+      return 'Robinhood quote';
+    default:
+      return source;
+  }
 }
 
 export function WalletExplorerDataState({ state }: { state: RequestState }) {
@@ -110,26 +169,55 @@ export function WalletExplorerDataState({ state }: { state: RequestState }) {
       <p className="catalog-private-note">Source: {data.provider} · checked {new Date(data.observedAt).toLocaleString()}</p>
       <div className="wallet-explorer-summary">
         <article className="panel">
+          <small>Known wallet value · {data.valuation.status}</small>
+          <b>{formatUsd(data.valuation.totalUsdValue)}</b>
+          <span>
+            {data.valuation.pricedAssetCount} priced
+            {data.valuation.unpricedAssetCount
+              ? ` · ${data.valuation.unpricedAssetCount} without a quote`
+              : ''}
+            {!data.valuation.tokenBalancesComplete ? ' · token list incomplete' : ''}
+          </span>
+        </article>
+        <article className="panel">
           <small>Native balance · {data.capabilities.nativeBalance}</small>
           <b>
             {data.nativeBalance
               ? `${data.nativeBalance.quantity} ${data.nativeBalance.symbol}`
               : 'Unavailable'}
           </b>
+          {data.nativeBalance && (
+            <span>
+              {formatUsd(data.nativeBalance.usdValue)} · {formatUnitPrice(data.nativeBalance.usdPrice)}
+                  {data.nativeBalance.priceSource
+                    ? ` · ${priceSourceLabel(data.nativeBalance.priceSource)}`
+                    : ''}
+            </span>
+          )}
         </article>
         <article className="panel">
           <small>Token holdings · {data.capabilities.tokenHoldings}</small>
-          <b>{data.tokenHoldings.length} token accounts with a balance</b>
+          <b>{data.tokenHoldings.length} tokens with a balance</b>
         </article>
       </div>
       <section className="panel wallet-explorer-section">
-        <h3>Token holdings</h3>
+        <h3>Token holdings · ticker, quantity, and estimated value</h3>
         {data.tokenHoldings.length ? (
           <ul>
             {data.tokenHoldings.map((holding) => (
               <li key={holding.address}>
-                <span>{holding.symbol || holding.address}</span>
-                <b>{holding.quantity}</b>
+                <div className="wallet-holding-identity">
+                  <b>{holding.symbol || shortAddress(holding.address)}</b>
+                  <code>{holding.address}</code>
+                </div>
+                <div className="wallet-holding-estimate">
+                  <b>{formatUsd(holding.usdValue)}</b>
+                  <span>{holding.quantity} {holding.symbol || 'tokens'}</span>
+                  <small>
+                    {formatUnitPrice(holding.usdPrice)}
+                    {holding.priceSource ? ` · ${priceSourceLabel(holding.priceSource)}` : ''}
+                  </small>
+                </div>
               </li>
             ))}
           </ul>
@@ -149,7 +237,9 @@ export function WalletExplorerDataState({ state }: { state: RequestState }) {
           </ul>
         ) : <p className="catalog-empty">No recent transaction signatures were returned.</p>}
       </section>
-      <p className="wallet-explorer-note">{data.message}</p>
+      <p className="wallet-explorer-note">
+        {data.message} Valuation checked {new Date(data.valuation.checkedAt).toLocaleString()}.
+      </p>
       {data.status === 'unconfigured' && <Link href="/settings">Review RPC settings</Link>}
     </section>
   );

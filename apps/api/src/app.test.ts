@@ -98,6 +98,8 @@ describe('API integration', () => {
   it('checks a Solana address through public RPC instead of the FOMO wallet resolver', async () => {
     const address = 'J2ySvQPeMx3HWz2vMN1jh4wBqjuNhyNXmvuaVc4tc9sN';
     const fetchMock = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      if (String(input) === 'https://api.coinbase.com/v2/prices/SOL-USD/spot')
+        return Response.json({ data: { amount: '100', base: 'SOL', currency: 'USD' } });
       expect(String(input)).toBe('https://api.mainnet-beta.solana.com');
       const body = JSON.parse(String(init?.body)) as {
         method: string;
@@ -127,9 +129,16 @@ describe('API integration', () => {
       address,
       status: 'available',
       provider: 'solana-public-rpc',
-      nativeBalance: { symbol: 'SOL', quantity: '2' },
+      nativeBalance: { symbol: 'SOL', quantity: '2', usdPrice: 100, usdValue: 200 },
+      valuation: {
+        status: 'available',
+        totalUsdValue: 200,
+        pricedAssetCount: 1,
+        unpricedAssetCount: 0,
+        tokenBalancesComplete: true,
+      },
     });
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
   it('rejects out-of-range trader limits', async () => {

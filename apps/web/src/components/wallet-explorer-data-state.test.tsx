@@ -22,15 +22,34 @@ describe('WalletExplorerDataState', () => {
               provider: 'solana-public-rpc',
               status: 'partial',
               observedAt: '2026-10-31T12:00:00.000Z',
-              nativeBalance: { symbol: 'SOL', quantity: '2.5' },
+              nativeBalance: {
+                symbol: 'SOL',
+                quantity: '2.5',
+                usdPrice: 100,
+                usdValue: 250,
+                priceSource: 'coinbase-spot',
+                priceObservedAt: '2026-10-31T12:00:00.000Z',
+              },
               tokenHoldings: [
                 {
                   address: 'So11111111111111111111111111111111111111112',
-                  symbol: null,
+                  symbol: 'USDC',
                   quantity: '1.25',
                   decimals: 9,
+                  usdPrice: 1,
+                  usdValue: 1.25,
+                  priceSource: 'helius-das',
+                  priceObservedAt: '2026-10-31T12:00:00.000Z',
                 },
               ],
+              valuation: {
+                status: 'available',
+                totalUsdValue: 251.25,
+                pricedAssetCount: 2,
+                unpricedAssetCount: 0,
+                tokenBalancesComplete: true,
+                checkedAt: '2026-10-31T12:00:00.000Z',
+              },
               recentActivity: [
                 {
                   signature: 'signature-123',
@@ -54,9 +73,11 @@ describe('WalletExplorerDataState', () => {
 
     expect(screen.getByText('Solana wallet')).toBeTruthy();
     expect(screen.getByText('2.5 SOL')).toBeTruthy();
-    expect(screen.getByText('1.25')).toBeTruthy();
+    expect(screen.getByText('USDC')).toBeTruthy();
+    expect(screen.getByText('1.25 USDC')).toBeTruthy();
+    expect(screen.getByText('$251.25')).toBeTruthy();
     expect(screen.getByText('signature-123')).toBeTruthy();
-    expect(screen.getByText('Signatures are not parsed swaps.')).toBeTruthy();
+    expect(screen.getByText(/Signatures are not parsed swaps/)).toBeTruthy();
   });
 
   it('shows an explicit unconfigured state rather than inventing empty activity', () => {
@@ -73,6 +94,14 @@ describe('WalletExplorerDataState', () => {
               observedAt: '2026-10-31T12:00:00.000Z',
               nativeBalance: null,
               tokenHoldings: [],
+              valuation: {
+                status: 'unavailable',
+                totalUsdValue: null,
+                pricedAssetCount: 0,
+                unpricedAssetCount: 0,
+                tokenBalancesComplete: false,
+                checkedAt: '2026-10-31T12:00:00.000Z',
+              },
               recentActivity: [],
               capabilities: {
                 nativeBalance: 'unconfigured',
@@ -89,7 +118,7 @@ describe('WalletExplorerDataState', () => {
     );
 
     expect(screen.getByText('Robinhood Chain wallet')).toBeTruthy();
-    expect(screen.getByText('Configure an RPC endpoint.')).toBeTruthy();
+    expect(screen.getByText(/Configure an RPC endpoint/)).toBeTruthy();
     expect(screen.getByText('unconfigured')).toBeTruthy();
   });
 });

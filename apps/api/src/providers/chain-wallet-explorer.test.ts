@@ -14,9 +14,26 @@ afterEach(() => vi.unstubAllEnvs());
 describe('direct public chain wallet explorer', () => {
   it('checks Solana native balance, SPL holdings, and recent signatures with public RPC', async () => {
     vi.stubEnv('NODE_ENV', 'development');
-    vi.stubEnv('SOLANA_RPC_URL', '');
-    vi.stubEnv('HELIUS_API_KEY', '');
-    const fetcher = vi.fn(async (_input: URL | RequestInfo, init?: RequestInit) => {
+    vi.stubEnv('SOLANA_RPC_URL', 'https://solana-rpc.example');
+    vi.stubEnv('HELIUS_API_KEY', 'fixture-key');
+    const fetcher = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      if (String(input).startsWith('https://mainnet.helius-rpc.com/'))
+        return rpc([
+          {
+            id: tokenAddress,
+            token_info: {
+              symbol: 'USDC',
+              price_info: { price_per_token: 1, currency: 'USD' },
+            },
+          },
+          {
+            id: 'So11111111111111111111111111111111111111112',
+            token_info: {
+              symbol: 'SOL',
+              price_info: { price_per_token: 100, currency: 'USD' },
+            },
+          },
+        ]);
       const body = JSON.parse(String(init?.body)) as { method: string; params: unknown[] };
       if (body.method === 'getBalance') return rpc({ value: 3_000_000_000 });
       if (body.method === 'getSignaturesForAddress')
@@ -52,12 +69,26 @@ describe('direct public chain wallet explorer', () => {
     );
 
     expect(result).toMatchObject({
-      provider: 'solana-public-rpc',
+      provider: 'configured-solana-rpc',
       status: 'available',
-      nativeBalance: { symbol: 'SOL', quantity: '3' },
+      nativeBalance: { symbol: 'SOL', quantity: '3', usdPrice: 100, usdValue: 300 },
       tokenHoldings: [
-        { address: tokenAddress, quantity: '1.25', decimals: 6 },
+        {
+          address: tokenAddress,
+          symbol: 'USDC',
+          quantity: '1.25',
+          decimals: 6,
+          usdPrice: 1,
+          usdValue: 1.25,
+          priceSource: 'helius-das',
+        },
       ],
+      valuation: {
+        status: 'available',
+        totalUsdValue: 301.25,
+        pricedAssetCount: 2,
+        unpricedAssetCount: 0,
+      },
       recentActivity: [
         { signature: 'signature-1', successful: true },
       ],
@@ -68,15 +99,15 @@ describe('direct public chain wallet explorer', () => {
         swapClassification: 'unsupported',
       },
     });
-    expect(String(fetcher.mock.calls[0]?.[0])).toBe(
-      'https://api.mainnet-beta.solana.com',
-    );
+    expect(fetcher.mock.calls.some(([url]) => String(url) === 'https://solana-rpc.example')).toBe(true);
   });
 
   it('uses Robinhood public RPC for native ETH balance and reports unsupported indexed data', async () => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('ROBINHOOD_RPC_URL', '');
-    const fetcher = vi.fn(async (_input: URL | RequestInfo, init?: RequestInit) => {
+    const fetcher = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      if (String(input) === 'https://api.coinbase.com/v2/prices/ETH-USD/spot')
+        return Response.json({ data: { amount: '2500', base: 'ETH', currency: 'USD' } });
       const body = JSON.parse(String(init?.body)) as { method: string };
       if (body.method === 'eth_chainId') return rpc('0x1237');
       if (body.method === 'eth_getBalance') return rpc('0xde0b6b3a7640000');
@@ -92,7 +123,14 @@ describe('direct public chain wallet explorer', () => {
       network: 'robinhood',
       provider: 'robinhood-public-rpc',
       status: 'partial',
-      nativeBalance: { symbol: 'ETH', quantity: '1' },
+      nativeBalance: { symbol: 'ETH', quantity: '1', usdPrice: 2500, usdValue: 2500 },
+      valuation: {
+        status: 'partial',
+        totalUsdValue: 2500,
+        pricedAssetCount: 1,
+        unpricedAssetCount: 0,
+        tokenBalancesComplete: false,
+      },
       tokenHoldings: [],
       recentActivity: [],
       capabilities: {
@@ -101,6 +139,65 @@ describe('direct public chain wallet explorer', () => {
         recentActivity: 'unsupported',
         swapClassification: 'unsupported',
       },
+    });
+  });
+
+  it('lists indexed Robinhood tokens with tickers and values official stock tokens', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('ROBINHOOD_RPC_URL', 'https://robinhood-alchemy.example');
+    const stockAddress = `0x${'cd'.repeat(20)}`;
+    const rawBalance = `0x${(3n * 10n ** 18n).toString(16)}`;
+    const fetcher = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      if (url === 'https://api.coinbase.com/v2/prices/ETH-USD/spot')
+        return Response.json({ data: { amount: '2500', base: 'ETH', currency: 'USD' } });
+      if (url === 'https://api.robinhood.com/rhj/assets')
+        return Response.json({
+          assets: [
+            {
+              tokenSymbol: 'STOCK',
+              currentMultiplier: '2',
+              deployments: [{ contractAddress: stockAddress, chainId: 4663 }],
+            },
+          ],
+        });
+      if (url === 'https://api.robinhood.com/rhj/prices/STOCK')
+        return Response.json({
+          quotes: [{ tokenSymbol: 'STOCK', bid: '10', ask: '12', currency: 'USD' }],
+        });
+      const body = JSON.parse(String(init?.body)) as { method: string };
+      if (body.method === 'eth_chainId') return rpc('0x1237');
+      if (body.method === 'eth_getBalance') return rpc('0xde0b6b3a7640000');
+      if (body.method === 'alchemy_getTokenBalances')
+        return rpc({ tokenBalances: [{ contractAddress: stockAddress, tokenBalance: rawBalance }] });
+      if (body.method === 'alchemy_getTokenMetadata')
+        return rpc({ symbol: 'STOCK', decimals: 18 });
+      throw new Error(`Unexpected request ${url} (${body.method})`);
+    });
+
+    const result = await new ChainWalletExplorer(fetcher).inspect('robinhood', evmAddress);
+
+    expect(result).toMatchObject({
+      status: 'partial',
+      nativeBalance: { symbol: 'ETH', quantity: '1', usdPrice: 2500, usdValue: 2500 },
+      tokenHoldings: [
+        {
+          address: stockAddress,
+          symbol: 'STOCK',
+          quantity: '3',
+          usdPrice: 22,
+          usdValue: 66,
+          priceSource: 'robinhood-stock-token-api',
+        },
+      ],
+      valuation: {
+        status: 'available',
+        totalUsdValue: 2566,
+        pricedAssetCount: 2,
+        unpricedAssetCount: 0,
+        tokenBalancesComplete: true,
+      },
+      capabilities: { tokenHoldings: 'supported' },
     });
   });
 

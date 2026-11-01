@@ -1,5 +1,7 @@
 import type { WatchlistNetwork } from '@prisma/client';
 import { normalizeWatchlistAddress } from '@cti/shared';
+import { TokenMetadataResolver } from './token-metadata.js';
+import { WalletMarketDataResolver } from './wallet-market-data.js';
 
 type Fetcher = typeof fetch;
 
@@ -7,6 +9,7 @@ const SOLANA_TOKEN_PROGRAMS = [
   'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
   'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb',
 ];
+const SOLANA_WRAPPED_SOL = 'So11111111111111111111111111111111111111112';
 const ROBINHOOD_CHAIN_ID = '0x1237';
 
 export interface WalletExplorerHolding {
@@ -14,6 +17,28 @@ export interface WalletExplorerHolding {
   symbol: string | null;
   quantity: string;
   decimals: number;
+  usdPrice: number | null;
+  usdValue: number | null;
+  priceSource: string | null;
+  priceObservedAt: string | null;
+}
+
+export interface WalletExplorerBalance {
+  symbol: string;
+  quantity: string;
+  usdPrice: number | null;
+  usdValue: number | null;
+  priceSource: string | null;
+  priceObservedAt: string | null;
+}
+
+export interface WalletExplorerValuation {
+  status: 'available' | 'partial' | 'unavailable';
+  totalUsdValue: number | null;
+  pricedAssetCount: number;
+  unpricedAssetCount: number;
+  tokenBalancesComplete: boolean;
+  checkedAt: string;
 }
 
 export interface WalletExplorerActivity {
@@ -28,8 +53,9 @@ export interface ChainWalletExplorerResult {
   provider: string;
   status: 'available' | 'partial' | 'unconfigured' | 'unavailable';
   observedAt: string;
-  nativeBalance: { symbol: string; quantity: string } | null;
+  nativeBalance: WalletExplorerBalance | null;
   tokenHoldings: WalletExplorerHolding[];
+  valuation: WalletExplorerValuation;
   recentActivity: WalletExplorerActivity[];
   capabilities: {
     nativeBalance: 'supported' | 'unavailable' | 'unconfigured';
@@ -64,6 +90,101 @@ function decimalUnits(value: string, decimals: number): string | null {
     .padStart(decimals, '0')
     .replace(/0+$/, '');
   return fractional ? `${whole}.${fractional}` : whole.toString();
+}
+
+function usdValue(quantity: string, priceUsd: number | null) {
+  const amount = Number(quantity);
+  if (priceUsd === null || !Number.isFinite(amount) || amount < 0) return null;
+  const value = amount * priceUsd;
+  return Number.isFinite(value) ? value : null;
+}
+
+function attachQuote(
+  asset: Omit<WalletExplorerHolding, 'usdPrice' | 'usdValue' | 'priceSource' | 'priceObservedAt'>,
+  quote: {
+    symbol: string | null;
+    priceUsd: number | null;
+    source: string | null;
+    observedAt: string | null;
+  } | undefined,
+): WalletExplorerHolding {
+  const priceUsd = quote?.priceUsd ?? null;
+  return {
+    ...asset,
+    symbol: quote?.symbol ?? asset.symbol,
+    usdPrice: priceUsd,
+    usdValue: usdValue(asset.quantity, priceUsd),
+    priceSource: priceUsd === null ? null : quote?.source ?? null,
+    priceObservedAt: priceUsd === null ? null : quote?.observedAt ?? null,
+  };
+}
+
+function attachNativeQuote(
+  symbol: string,
+  quantity: string,
+  quote:
+    | {
+        priceUsd: number | null;
+        source: string | null;
+        observedAt: string | null;
+      }
+    | undefined,
+): WalletExplorerBalance {
+  const priceUsd = quote?.priceUsd ?? null;
+  return {
+    symbol,
+    quantity,
+    usdPrice: priceUsd,
+    usdValue: usdValue(quantity, priceUsd),
+    priceSource: priceUsd === null ? null : quote?.source ?? null,
+    priceObservedAt: priceUsd === null ? null : quote?.observedAt ?? null,
+  };
+}
+
+function summarizeValuation(
+  nativeBalance: WalletExplorerBalance | null,
+  tokenHoldings: WalletExplorerHolding[],
+  tokenBalancesComplete: boolean,
+  checkedAt: string,
+): WalletExplorerValuation {
+  const assets = [nativeBalance, ...tokenHoldings].filter(
+    (asset): asset is WalletExplorerBalance | WalletExplorerHolding =>
+      asset !== null && Number(asset.quantity) > 0,
+  );
+  const priced = assets.filter((asset) => asset.usdValue !== null);
+  const total = priced.reduce((sum, asset) => sum + asset.usdValue!, 0);
+  const unpricedAssetCount = assets.length - priced.length;
+  return {
+    status:
+      priced.length === 0
+        ? 'unavailable'
+        : !tokenBalancesComplete || unpricedAssetCount > 0
+          ? 'partial'
+          : 'available',
+    totalUsdValue: priced.length > 0 && Number.isFinite(total) ? total : null,
+    pricedAssetCount: priced.length,
+    unpricedAssetCount,
+    tokenBalancesComplete,
+    checkedAt,
+  };
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        results[index] = await mapper(items[index]!);
+      }
+    }),
+  );
+  return results;
 }
 
 function publicErrorCode(error: unknown) {
@@ -105,7 +226,13 @@ function endpointFor(network: WatchlistNetwork) {
 }
 
 export class ChainWalletExplorer {
-  constructor(private readonly fetcher: Fetcher = fetch) {}
+  private readonly metadataResolver: TokenMetadataResolver;
+  private readonly marketDataResolver: WalletMarketDataResolver;
+
+  constructor(private readonly fetcher: Fetcher = fetch) {
+    this.metadataResolver = new TokenMetadataResolver(fetcher);
+    this.marketDataResolver = new WalletMarketDataResolver(fetcher);
+  }
 
   async inspect(
     network: WatchlistNetwork,
@@ -123,6 +250,14 @@ export class ChainWalletExplorer {
         observedAt,
         nativeBalance: null,
         tokenHoldings: [],
+        valuation: {
+          status: 'unavailable',
+          totalUsdValue: null,
+          pricedAssetCount: 0,
+          unpricedAssetCount: 0,
+          tokenBalancesComplete: false,
+          checkedAt: observedAt,
+        },
         recentActivity: [],
         capabilities: {
           nativeBalance: 'unconfigured',
@@ -178,17 +313,14 @@ export class ChainWalletExplorer {
       ),
     ]);
 
-    let nativeBalance: ChainWalletExplorerResult['nativeBalance'] = null;
+    let nativeQuantity: string | null = null;
     let nativeStatus: ChainWalletExplorerResult['capabilities']['nativeBalance'] = 'unavailable';
     let errorCode: string | null = null;
     if (balanceResult.status === 'fulfilled') {
       const result = asRecord(balanceResult.value);
       const lamports = result?.value;
       if (typeof lamports === 'number' && Number.isSafeInteger(lamports) && lamports >= 0) {
-        nativeBalance = {
-          symbol: 'SOL',
-          quantity: decimalUnits(String(lamports), 9) ?? '0',
-        };
+        nativeQuantity = decimalUnits(String(lamports), 9) ?? '0';
         nativeStatus = 'supported';
       } else errorCode = 'RPC_RESPONSE_INVALID';
     } else errorCode = publicErrorCode(balanceResult.reason);
@@ -235,7 +367,7 @@ export class ChainWalletExplorer {
         });
       }
     }
-    const tokenHoldings = [...totals.entries()]
+    const rawTokenHoldings = [...totals.entries()]
       .map(([mint, item]) => ({
         address: mint,
         symbol: null,
@@ -249,6 +381,45 @@ export class ChainWalletExplorer {
         : tokenSuccesses > 0
           ? 'partial'
           : 'unavailable';
+
+    const marketQuotes = await this.marketDataResolver.solanaQuotes(
+      rawTokenHoldings.map((holding) => holding.address),
+    );
+    const missingSymbols = rawTokenHoldings
+      .filter((holding) => !marketQuotes.get(holding.address.toLowerCase())?.symbol)
+      .slice(0, 24);
+    const metadata = await mapWithConcurrency(missingSymbols, 6, (holding) =>
+      this.metadataResolver.resolve('solana', holding.address),
+    );
+    for (const [index, result] of metadata.entries()) {
+      const holding = missingSymbols[index];
+      if (!holding || !result.symbol) continue;
+      const key = holding.address.toLowerCase();
+      const current = marketQuotes.get(key);
+      marketQuotes.set(key, {
+        symbol: result.symbol,
+        priceUsd: current?.priceUsd ?? null,
+        source: current?.source ?? null,
+        observedAt: current?.observedAt ?? null,
+      });
+    }
+    const nativeBalance =
+      nativeQuantity === null
+        ? null
+        : attachNativeQuote(
+            'SOL',
+            nativeQuantity,
+            marketQuotes.get(SOLANA_WRAPPED_SOL.toLowerCase()),
+          );
+    const tokenHoldings = rawTokenHoldings.map((holding) =>
+      attachQuote(holding, marketQuotes.get(holding.address.toLowerCase())),
+    );
+    const valuation = summarizeValuation(
+      nativeBalance,
+      tokenHoldings,
+      tokenStatus === 'supported',
+      observedAt,
+    );
 
     let recentActivity: WalletExplorerActivity[] = [];
     let activityStatus: 'supported' | 'unavailable' = 'unavailable';
@@ -280,6 +451,7 @@ export class ChainWalletExplorer {
       observedAt,
       nativeBalance,
       tokenHoldings,
+      valuation,
       recentActivity,
       capabilities: {
         nativeBalance: nativeStatus,
@@ -289,7 +461,7 @@ export class ChainWalletExplorer {
       },
       errorCode,
       message:
-        'Public RPC lookup: recent signatures are transaction references, not parsed buy/sell activity. Swap classification requires an indexed provider.',
+        'SOL is priced from Coinbase spot; SPL-token quotes use Helius DAS when configured and may be cached for up to ten minutes. Unpriced assets are excluded from the estimate. Recent signatures are not parsed buy/sell activity.',
     };
   }
 
@@ -298,7 +470,7 @@ export class ChainWalletExplorer {
     endpoint: { url: string; provider: string },
     observedAt: string,
   ): Promise<ChainWalletExplorerResult> {
-    let nativeBalance: ChainWalletExplorerResult['nativeBalance'] = null;
+    let nativeQuantity: string | null = null;
     let status: ChainWalletExplorerResult['status'] = 'unavailable';
     let nativeStatus: ChainWalletExplorerResult['capabilities']['nativeBalance'] = 'unavailable';
     let errorCode: string | null = null;
@@ -312,15 +484,39 @@ export class ChainWalletExplorer {
       const balance = await this.rpc(endpoint.url, 'eth_getBalance', [address, 'latest']);
       if (typeof balance !== 'string' || !/^0x[0-9a-f]+$/i.test(balance))
         throw new Error('RPC_RESPONSE_INVALID');
-      nativeBalance = {
-        symbol: 'ETH',
-        quantity: decimalUnits(BigInt(balance).toString(), 18) ?? '0',
-      };
+      nativeQuantity = decimalUnits(BigInt(balance).toString(), 18) ?? '0';
       status = 'partial';
       nativeStatus = 'supported';
     } catch (error) {
       errorCode = error instanceof Error ? error.message : 'RPC_UNAVAILABLE';
     }
+
+    let tokenHoldings: WalletExplorerHolding[] = [];
+    let tokenStatus: ChainWalletExplorerResult['capabilities']['tokenHoldings'] =
+      'unsupported';
+    if (nativeStatus === 'supported') {
+      const indexed = await this.robinhoodTokenBalances(endpoint.url, address);
+      tokenStatus = indexed.status;
+      tokenHoldings = indexed.holdings;
+    }
+
+    const marketQuotes = await this.marketDataResolver.robinhoodQuotes(
+      tokenHoldings.map((holding) => holding.address),
+    );
+    const nativeBalance =
+      nativeQuantity === null
+        ? null
+        : attachNativeQuote('ETH', nativeQuantity, marketQuotes.get('native'));
+    tokenHoldings = tokenHoldings.map((holding) =>
+      attachQuote(holding, marketQuotes.get(holding.address.toLowerCase())),
+    );
+    const valuation = summarizeValuation(
+      nativeBalance,
+      tokenHoldings,
+      tokenStatus === 'supported',
+      observedAt,
+    );
+
     return {
       network: 'robinhood',
       address,
@@ -328,17 +524,188 @@ export class ChainWalletExplorer {
       status,
       observedAt,
       nativeBalance,
-      tokenHoldings: [],
+      tokenHoldings,
+      valuation,
       recentActivity: [],
       capabilities: {
         nativeBalance: nativeStatus,
-        tokenHoldings: 'unsupported',
+        tokenHoldings: tokenStatus,
         recentActivity: 'unsupported',
         swapClassification: 'unsupported',
       },
       errorCode,
       message:
-        'Read-only RPC lookup: this endpoint reports native balance only. Token listings and parsed swaps require indexed or saved-coin monitoring.',
+        tokenStatus === 'unsupported'
+          ? 'This RPC reports native ETH but cannot enumerate ERC-20 balances. Configure a Robinhood Chain indexed RPC that supports alchemy_getTokenBalances to include token holdings.'
+          : tokenStatus === 'partial'
+            ? 'Token balances were only partially read or token metadata was unavailable. Unknown assets are excluded from the estimated total.'
+            : 'ETH uses a Coinbase spot reference; Robinhood stock-token quotes use the official Robinhood API and token multiplier. Other assets may be unpriced. Estimates do not account for sell-side slippage.',
     };
   }
+
+  private async robinhoodTokenBalances(
+    url: string,
+    address: string,
+  ): Promise<{
+    holdings: WalletExplorerHolding[];
+    status: 'supported' | 'partial' | 'unsupported';
+  }> {
+    const rawBalances: Record<string, unknown>[] = [];
+    let pageKey: string | null = null;
+    let enumerationComplete = false;
+    try {
+      for (let page = 0; page < 5; page += 1) {
+        const params: unknown[] = [
+          address,
+          'erc20',
+          { maxCount: 100, ...(pageKey ? { pageKey } : {}) },
+        ];
+        const result = asRecord(
+          await this.rpc(url, 'alchemy_getTokenBalances', params),
+        );
+        if (!Array.isArray(result?.tokenBalances))
+          return { holdings: [], status: 'unsupported' };
+        rawBalances.push(
+          ...result.tokenBalances.map(asRecord).filter(
+            (item): item is Record<string, unknown> => item !== null,
+          ),
+        );
+        pageKey = typeof result.pageKey === 'string' ? result.pageKey : null;
+        if (!pageKey) {
+          enumerationComplete = true;
+          break;
+        }
+      }
+    } catch {
+      return { holdings: [], status: 'unsupported' };
+    }
+
+    const nonzeroBalances = rawBalances.filter((item) => {
+      const value = item.tokenBalance;
+      if (typeof value !== 'string' || !/^0x[0-9a-f]+$/i.test(value)) return false;
+      return BigInt(value) > 0n;
+    });
+    let metadataComplete = rawBalances.every(
+      (item) =>
+        typeof item.contractAddress === 'string' &&
+        /^0x[0-9a-f]{40}$/i.test(item.contractAddress) &&
+        typeof item.tokenBalance === 'string' &&
+        /^0x[0-9a-f]+$/i.test(item.tokenBalance),
+    );
+    const prepared = await mapWithConcurrency(
+      nonzeroBalances,
+      8,
+      async (item): Promise<WalletExplorerHolding | null> => {
+        const tokenAddress =
+          typeof item.contractAddress === 'string' &&
+          /^0x[0-9a-f]{40}$/i.test(item.contractAddress)
+            ? item.contractAddress
+            : null;
+        const rawAmount =
+          typeof item.tokenBalance === 'string' && /^0x[0-9a-f]+$/i.test(item.tokenBalance)
+            ? BigInt(item.tokenBalance).toString()
+            : null;
+        if (!tokenAddress || !rawAmount) {
+          metadataComplete = false;
+          return null;
+        }
+        const metadata = await this.robinhoodTokenMetadata(url, tokenAddress);
+        if (metadata.decimals === null) {
+          metadataComplete = false;
+          return null;
+        }
+        const quantity = decimalUnits(rawAmount, metadata.decimals);
+        if (quantity === null) {
+          metadataComplete = false;
+          return null;
+        }
+        return {
+          address: tokenAddress,
+          symbol: metadata.symbol,
+          quantity,
+          decimals: metadata.decimals,
+          usdPrice: null,
+          usdValue: null,
+          priceSource: null,
+          priceObservedAt: null,
+        };
+      },
+    );
+    if (!enumerationComplete || !metadataComplete)
+      return {
+        holdings: prepared.filter(
+          (holding): holding is WalletExplorerHolding => holding !== null,
+        ),
+        status: 'partial',
+      };
+    return {
+      holdings: prepared.filter(
+        (holding): holding is WalletExplorerHolding => holding !== null,
+      ),
+      status: 'supported',
+    };
+  }
+
+  private async robinhoodTokenMetadata(
+    url: string,
+    address: string,
+  ): Promise<{ symbol: string | null; decimals: number | null }> {
+    try {
+      const result = asRecord(
+        await this.rpc(url, 'alchemy_getTokenMetadata', [address]),
+      );
+      const decimals = result?.decimals;
+      if (
+        result &&
+        typeof decimals === 'number' &&
+        Number.isInteger(decimals) &&
+        decimals >= 0 &&
+        decimals <= 36
+      )
+        return {
+          symbol: typeof result.symbol === 'string' ? result.symbol.trim() || null : null,
+          decimals,
+        };
+    } catch {
+      // Fall back to standard ERC-20 read-only calls on compatible RPCs.
+    }
+
+    const [symbolResult, decimalsResult] = await Promise.allSettled([
+      this.rpc(url, 'eth_call', [{ to: address, data: '0x95d89b41' }, 'latest']),
+      this.rpc(url, 'eth_call', [{ to: address, data: '0x313ce567' }, 'latest']),
+    ]);
+    const symbol =
+      symbolResult.status === 'fulfilled'
+        ? decodeEvmString(symbolResult.value)
+        : null;
+    const rawDecimals =
+      decimalsResult.status === 'fulfilled' ? decimalsResult.value : null;
+    if (typeof rawDecimals !== 'string' || !/^0x[0-9a-f]+$/i.test(rawDecimals))
+      return { symbol, decimals: null };
+    const decimals = Number(BigInt(rawDecimals));
+    return {
+      symbol,
+      decimals:
+        Number.isInteger(decimals) && decimals >= 0 && decimals <= 36
+          ? decimals
+          : null,
+    };
+  }
+}
+
+function decodeEvmString(value: unknown): string | null {
+  if (typeof value !== 'string' || !/^0x[0-9a-f]*$/i.test(value)) return null;
+  const bytes = Buffer.from(value.slice(2), 'hex');
+  if (!bytes.length) return null;
+  if (bytes.length >= 64) {
+    const offset = Number(BigInt(`0x${bytes.subarray(0, 32).toString('hex')}`));
+    if (Number.isSafeInteger(offset) && offset + 32 <= bytes.length) {
+      const length = Number(BigInt(`0x${bytes.subarray(offset, offset + 32).toString('hex')}`));
+      if (Number.isSafeInteger(length) && length <= bytes.length - offset - 32) {
+        const decoded = bytes.subarray(offset + 32, offset + 32 + length).toString('utf8').trim();
+        if (decoded) return decoded;
+      }
+    }
+  }
+  return bytes.subarray(0, 32).toString('utf8').replace(/\0+$/, '').trim() || null;
 }
