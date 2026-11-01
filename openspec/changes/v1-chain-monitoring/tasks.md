@@ -21,6 +21,6 @@
 - [ ] 3.6 Verify Solana end-to-end, then Robinhood Chain end-to-end, with valid provider credentials and approved account terms before V1 completion.
 - [x] 3.7 Apply the chain-monitoring migration and run PostgreSQL integration tests when a database is available.
 
-## Checkpoint — paused before live provider verification
+## Checkpoint — implementation complete; live provider verification pending
 
-The deterministic provider, scheduler, and status tests in 3.5 pass. Task 3.7 is complete: `pnpm db:deploy` applied the chain-monitoring migration to an isolated PostgreSQL instance, and `RUN_DB_INTEGRATION=true pnpm test:db` passed (73 tests; 2 skipped). The live end-to-end verification in 3.6 remains blocked until valid Helius and Bitquery/RPC credentials are configured and the operator confirms the applicable account terms are approved. No combo or notification work is being started at this checkpoint.
+The deterministic provider, scheduler, and status tests in 3.5 pass. Task 3.7 is complete: `pnpm db:deploy` applied the chain-monitoring migration to an isolated PostgreSQL instance. Downstream fixture-based integration now exercises Solana and Robinhood observations through persistence, combo transitions, holder alerts, and outbox creation. This is not live provider verification: task 3.6 remains open until valid Helius and Bitquery/RPC credentials are configured and the operator confirms the applicable account terms are approved. The UI must continue to show unconfigured/degraded provider status until then.

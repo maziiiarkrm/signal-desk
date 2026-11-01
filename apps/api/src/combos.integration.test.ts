@@ -199,6 +199,45 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
         },
       });
 
+    const robinhoodWalletAddress = `0x${suffix.padEnd(40, 'b').slice(0, 40)}`;
+    const robinhoodTokenAddress = `0x${suffix.padEnd(40, 'c').slice(0, 40)}`;
+    const ingestRobinhood = (
+      observedAt: Date,
+      quantity: string | null,
+      tradeSide?: 'buy' | 'sell',
+    ) =>
+      app!.inject({
+        method: 'POST',
+        url: '/internal/v1/chain-monitoring/observations',
+        headers: workerHeaders,
+        payload: {
+          provider: 'bitquery',
+          network: 'robinhood',
+          walletAddress: robinhoodWalletAddress,
+          observedAt: observedAt.toISOString(),
+          cursor: `rh-${suffix}-${observedAt.getTime()}`,
+          capabilities: { holdings: 'supported', trades: 'supported' },
+          holdings:
+            quantity === null
+              ? []
+              : [{ tokenAddress: robinhoodTokenAddress, quantity }],
+          trades: tradeSide
+            ? [
+                {
+                  externalId: `rh:${suffix}:${tradeSide}`,
+                  providerTradeId: `rh:${suffix}:${tradeSide}`,
+                  transactionId: `rh-tx:${suffix}:${tradeSide}`,
+                  eventIndex: 0,
+                  tokenAddress: robinhoodTokenAddress,
+                  side: tradeSide,
+                  amount: '1',
+                  tradedAt: observedAt.toISOString(),
+                },
+              ]
+            : [],
+        },
+      });
+
     const firstObservationAt = new Date();
     const firstWalletObservation = await ingest(
       personWalletAddress,
@@ -302,6 +341,112 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       await db.comboEvent.count({ where: { comboId, type: 'reactivated' } }),
     ).toBe(1);
 
+    const robinhoodWalletResponse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/wallets',
+      headers: headers(userA),
+      payload: {
+        network: 'robinhood',
+        address: robinhoodWalletAddress,
+        label: 'Robinhood E2E wallet',
+      },
+    });
+    expect(robinhoodWalletResponse.statusCode).toBe(201);
+    const robinhoodWalletId = robinhoodWalletResponse.json().data.id as string;
+    const robinhoodCoinResponse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/coins',
+      headers: headers(userA),
+      payload: { network: 'robinhood', address: robinhoodTokenAddress },
+    });
+    expect(robinhoodCoinResponse.statusCode).toBe(201);
+    const robinhoodCoinId = robinhoodCoinResponse.json().data.id as string;
+    const robinhoodComboResponse = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/combos',
+      headers: headers(userA),
+      payload: {
+        name: `Robinhood E2E ${suffix}`,
+        personIds: [],
+        walletIds: [robinhoodWalletId],
+        coinIds: [robinhoodCoinId],
+        holderThreshold: { mode: 'any' },
+        coinThreshold: { mode: 'any' },
+      },
+    });
+    expect(robinhoodComboResponse.statusCode).toBe(201);
+    const robinhoodComboId = robinhoodComboResponse.json().data.id as string;
+    await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/delivery/holders/wallet/${robinhoodWalletId}`,
+      headers: headers(userA),
+      payload: { emailEnabled: true },
+    });
+    await app.inject({
+      method: 'PATCH',
+      url: `/api/v1/watchlist/combos/${robinhoodComboId}/delivery`,
+      headers: headers(userA),
+      payload: { emailEnabled: true },
+    });
+    const robinhoodFirstAt = new Date();
+    expect(
+      (await ingestRobinhood(robinhoodFirstAt, '2.5')).statusCode,
+    ).toBe(200);
+    expect(
+      await db.comboWatchlist.findUnique({ where: { id: robinhoodComboId } }),
+    ).toMatchObject({ isActive: true, evaluationStatus: 'determinate' });
+    const robinhoodBuyAt = new Date(robinhoodFirstAt.getTime() + 2);
+    expect(
+      (await ingestRobinhood(robinhoodBuyAt, '2.5', 'buy')).statusCode,
+    ).toBe(200);
+    const robinhoodSaleAt = new Date(robinhoodFirstAt.getTime() + 4);
+    expect(
+      (await ingestRobinhood(robinhoodSaleAt, null, 'sell')).statusCode,
+    ).toBe(200);
+    expect(
+      await db.comboWatchlist.findUnique({ where: { id: robinhoodComboId } }),
+    ).toMatchObject({ isActive: false, evaluationStatus: 'determinate' });
+    expect(
+      await db.comboEvent.count({ where: { comboId: robinhoodComboId, type: 'deactivated' } }),
+    ).toBe(1);
+    expect(
+      await db.alert.count({
+        where: {
+          userId: userA.userId,
+          platform: 'onchain',
+          tokenAddress: robinhoodTokenAddress.toLowerCase(),
+        },
+      }),
+    ).toBe(2);
+    expect(
+      await db.deliveryOutbox.count({
+        where: {
+          userId: userA.userId,
+          sourceType: 'holder_activity',
+          sourceId: robinhoodWalletId,
+        },
+      }),
+    ).toBe(2);
+    expect(
+      await db.deliveryOutbox.count({
+        where: {
+          userId: userA.userId,
+          sourceType: 'combo_event',
+          sourceId: robinhoodComboId,
+        },
+      }),
+    ).toBe(3);
+    const monitoringStatus = await app.inject({
+      method: 'GET',
+      url: '/api/v1/watchlist/monitoring',
+      headers: { cookie: userA.cookie },
+    });
+    expect(
+      monitoringStatus.json().data.find(
+        (item: { network: string }) => item.network === 'robinhood',
+      ),
+    ).toMatchObject({ status: 'unconfigured' });
+
     const staleAt = new Date(Date.now() - 16 * 60_000);
     await db.comboWatchlist.update({
       where: { id: comboId },
@@ -312,7 +457,10 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       url: '/api/v1/watchlist/combos',
       headers: { cookie: userA.cookie },
     });
-    expect(staleList.json().data[0]).toMatchObject({
+    const staleCombo = staleList.json().data.find(
+      (combo: { id: string }) => combo.id === comboId,
+    );
+    expect(staleCombo).toMatchObject({
       evaluationStatus: 'indeterminate',
       evaluationError: 'STALE_HOLDINGS',
       freshness: 'stale',
@@ -403,8 +551,11 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       headers: { cookie: userA.cookie },
     });
     expect(list.statusCode).toBe(200);
-    expect(list.json().data).toHaveLength(1);
-    expect(list.json().data[0]).toMatchObject({
+    expect(list.json().data).toHaveLength(2);
+    const listedCombo = list.json().data.find(
+      (combo: { id: string }) => combo.id === comboId,
+    );
+    expect(listedCombo).toMatchObject({
       id: comboId,
       people: [{ person: { id: personId } }],
       coins: [{ coin: { id: coinId } }],

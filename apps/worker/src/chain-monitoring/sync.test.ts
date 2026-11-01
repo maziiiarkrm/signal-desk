@@ -161,4 +161,33 @@ describe('chain monitoring scheduler', () => {
     expect(workerState.robinhoodMonitoringStatus).toBe('live');
     expect(workerState.chainMonitoringStatus).toBe('degraded');
   });
+
+  it('does not claim live coverage or poll either network without configured providers', async () => {
+    vi.stubEnv('HELIUS_API_KEY', '');
+    vi.stubEnv('BITQUERY_API_TOKEN', '');
+    vi.stubEnv('ROBINHOOD_RPC_URL', '');
+    const observeSolana = vi.fn();
+    const observeRobinhood = vi.fn();
+    const saveObservation = vi.fn();
+    const dependencies: ChainMonitoringDependencies = {
+      getResources: async () => resources,
+      saveObservation,
+      startRun: vi.fn(async (provider) => `${provider}-run-id`),
+      finishRun: vi.fn(async () => {}),
+      observeSolana: observeSolana as unknown as ChainMonitoringDependencies['observeSolana'],
+      observeRobinhood: observeRobinhood as unknown as ChainMonitoringDependencies['observeRobinhood'],
+      wait: async () => {},
+    };
+    const log = { error: vi.fn() } as unknown as FastifyBaseLogger;
+
+    const result = await runChainMonitoringCycle(log, dependencies);
+
+    expect(result).toMatchObject({ pairs: 2, recordsRead: 0, recordsWritten: 0 });
+    expect(observeSolana).not.toHaveBeenCalled();
+    expect(observeRobinhood).not.toHaveBeenCalled();
+    expect(saveObservation).not.toHaveBeenCalled();
+    expect(workerState.solanaMonitoringStatus).toBe('waiting-for-credentials');
+    expect(workerState.robinhoodMonitoringStatus).toBe('waiting-for-credentials');
+    expect(workerState.chainMonitoringStatus).toBe('waiting-for-credentials');
+  });
 });
