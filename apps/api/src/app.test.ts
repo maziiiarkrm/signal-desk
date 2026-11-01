@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createApiApp } from './app.js';
 
@@ -7,6 +7,8 @@ describe('API integration', () => {
   afterEach(async () => {
     await app?.close();
     app = undefined;
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it('serves a health response with a service identity', async () => {
@@ -91,6 +93,43 @@ describe('API integration', () => {
     expect(response.json()).toMatchObject({
       error: { code: 'VALIDATION_ERROR', requestId: expect.any(String) },
     });
+  });
+
+  it('checks a Solana address through public RPC instead of the FOMO wallet resolver', async () => {
+    const address = 'J2ySvQPeMx3HWz2vMN1jh4wBqjuNhyNXmvuaVc4tc9sN';
+    const fetchMock = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      expect(String(input)).toBe('https://api.mainnet-beta.solana.com');
+      const body = JSON.parse(String(init?.body)) as {
+        method: string;
+        params: unknown[];
+      };
+      if (body.method === 'getBalance')
+        return Response.json({ result: { value: 2_000_000_000 } });
+      if (body.method === 'getSignaturesForAddress')
+        return Response.json({ result: [] });
+      if (body.method === 'getTokenAccountsByOwner')
+        return Response.json({ result: { value: [] } });
+      throw new Error(`Unexpected RPC method ${body.method}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('SOLANA_RPC_URL', '');
+    vi.stubEnv('HELIUS_API_KEY', '');
+    app = await createApiApp();
+
+    const response = await app.inject({
+      method: 'GET',
+      url: `/api/v1/wallet-explorer/solana/${address}`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json().data).toMatchObject({
+      network: 'solana',
+      address,
+      status: 'available',
+      provider: 'solana-public-rpc',
+      nativeBalance: { symbol: 'SOL', quantity: '2' },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
   it('rejects out-of-range trader limits', async () => {

@@ -6,6 +6,8 @@ import {
   normalizeWalletAddress,
   walletAddressSchema,
   walletChainSchema,
+  normalizeWatchlistAddress,
+  watchlistNetworkSchema,
 } from '@cti/shared';
 import {
   isFomoConfigured,
@@ -14,6 +16,7 @@ import {
   getFomoWalletTradePage,
 } from '../providers/fomo-client.js';
 import { normalizeFomoTradeRows } from '../providers/fomo.js';
+import { ChainWalletExplorer } from '../providers/chain-wallet-explorer.js';
 import {
   persistDossier,
   persistFomoTrades,
@@ -24,6 +27,22 @@ export function registerWalletRoutes(
   app: FastifyInstance,
   prisma: PrismaClient,
 ) {
+  const chainWalletExplorer = new ChainWalletExplorer();
+
+  app.get<{ Params: { network: string; address: string } }>(
+    '/api/v1/wallet-explorer/:network/:address',
+    async (request) => {
+      const network = watchlistNetworkSchema.parse(
+        request.params.network.toLowerCase(),
+      );
+      const address = normalizeWatchlistAddress(
+        network,
+        request.params.address,
+      );
+      return { data: await chainWalletExplorer.inspect(network, address) };
+    },
+  );
+
   app.get<{ Params: { chain: string; address: string } }>(
     '/api/v1/wallets/:chain/:address',
     async (request, reply) => {

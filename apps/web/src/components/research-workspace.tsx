@@ -16,6 +16,7 @@ import { ProviderStatus } from './provider-status';
 import { WatchlistCatalog } from './watchlist-catalog';
 import { ComboWatchlists } from './combo-watchlists';
 import { AlertDeliverySettings } from './alert-delivery-settings';
+import { WalletExplorerDataState } from './wallet-explorer-data-state';
 import { AlertsInbox } from './alerts-inbox';
 
 type Section =
@@ -48,7 +49,7 @@ const sections: Record<
     title: 'Wallet explorer',
     subtitle: 'On-chain research',
     description:
-      'Inspect public wallet activity, positions, and linked trader identities.',
+      'Inspect public chain balances, token accounts, and recent transaction references. Parsed swaps require an indexed provider.',
     placeholder: 'Paste a public wallet address',
   },
   alerts: {
@@ -119,7 +120,7 @@ export function ResearchWorkspace({
     section === 'trader' && identifier
       ? `/backend/api/v1/traders/${encodeURIComponent(identifier)}`
       : section === 'wallet' && identifier
-        ? `/backend/api/v1/wallets/${encodeURIComponent(identifier)}`
+        ? `/backend/api/v1/wallet-explorer/${selectedWalletChain === 'svm' ? 'solana' : 'robinhood'}/${encodeURIComponent(identifier)}`
         : section === 'leaderboard'
           ? '/backend/api/v1/leaderboard'
           : null;
@@ -502,7 +503,11 @@ export function ResearchWorkspace({
                 />
               ) : section === 'discover' ? null : (
                 endpoint ? (
-                  <ProviderDataState state={resource} title={details.title} />
+                  section === 'wallet' ? (
+                    <WalletExplorerDataState state={resource} />
+                  ) : (
+                    <ProviderDataState state={resource} title={details.title} />
+                  )
                 ) : (
                   <section className="panel research-empty">
                     <div className="empty-mark">

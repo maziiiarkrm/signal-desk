@@ -60,6 +60,47 @@ describe('unified research lookup', () => {
     );
   });
 
+  it('directly queries the selected Solana chain explorer instead of FOMO', async () => {
+    const address = 'J2ySvQPeMx3HWz2vMN1jh4wBqjuNhyNXmvuaVc4tc9sN';
+    const fetchMock = vi.fn(async (input: URL | RequestInfo) => {
+      if (String(input) === `/backend/api/v1/wallet-explorer/solana/${address}`)
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              network: 'solana',
+              address,
+              provider: 'solana-public-rpc',
+              status: 'available',
+              observedAt: '2026-10-31T12:00:00.000Z',
+              nativeBalance: { symbol: 'SOL', quantity: '3' },
+              tokenHoldings: [],
+              recentActivity: [],
+              capabilities: {
+                nativeBalance: 'supported',
+                tokenHoldings: 'supported',
+                recentActivity: 'supported',
+                swapClassification: 'unsupported',
+              },
+              errorCode: null,
+              message: 'Public RPC fixture result.',
+            },
+          }),
+        };
+      return { ok: true, json: async () => ({ providers: {} }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <ResearchWorkspace section="wallet" identifier={address} walletChain="svm" />,
+    );
+
+    expect(await screen.findByText('3 SOL')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/backend/api/v1/wallet-explorer/solana/${address}`,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  });
+
   it('retains FOMO/Pump.fun trader search behavior', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === 'POST') {

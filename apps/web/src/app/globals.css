@@ -1144,6 +1144,23 @@ footer {
 .delivery-channel-lists li label { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); font-size: 10px; }
 .delivery-channel-lists li input { accent-color: var(--lime); }
 .delivery-history small { color: var(--amber); font-size: 10px; }
+.wallet-explorer-results { display: grid; gap: 12px; }
+.wallet-explorer-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.wallet-explorer-heading h2,
+.wallet-explorer-section h3 { margin: 0; font-size: 14px; }
+.wallet-explorer-heading > div { display: grid; gap: 6px; min-width: 0; }
+.wallet-explorer-heading code,
+.wallet-explorer-section code { color: var(--muted); overflow-wrap: anywhere; font-size: 11px; }
+.wallet-explorer-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.wallet-explorer-summary article { display: grid; gap: 6px; }
+.wallet-explorer-summary small { color: var(--muted); font-size: 10px; text-transform: capitalize; }
+.wallet-explorer-section { display: grid; gap: 10px; }
+.wallet-explorer-section ul { display: grid; gap: 7px; padding: 0; margin: 0; list-style: none; }
+.wallet-explorer-section li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.wallet-explorer-section li span,
+.wallet-explorer-section li time { color: var(--muted); font-size: 11px; }
+.wallet-explorer-section li code { max-width: 52%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wallet-explorer-note { margin: 0; color: var(--muted); font-size: 11px; }
 @media (max-width: 1100px) {
   .catalog-forms,
   .catalog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1156,6 +1173,7 @@ footer {
   .combo-history li { flex-direction: column; gap: 2px; }
   .delivery-connection-grid,
   .delivery-channel-lists { grid-template-columns: minmax(0, 1fr); }
+  .wallet-explorer-summary { grid-template-columns: minmax(0, 1fr); }
   .catalog-wallet-list li { flex-direction: column; }
   .catalog-wallet-list li form { width: 100%; }
   .catalog-wallet-list li input { flex: 1; width: auto; }
