@@ -21,7 +21,6 @@ describe('AppSidebar visual shell navigation', () => {
       ['Overview', '/'],
       ['Lookup', '/discover'],
       ['Watchlist', '/watchlist'],
-      ['Leaderboard', '/leaderboard'],
       ['Alerts', '/alerts'],
       ['Settings', '/settings'],
     ];
@@ -34,6 +33,7 @@ describe('AppSidebar visual shell navigation', () => {
     expect(
       screen.getByRole('link', { name: /Watchlist/ }).getAttribute('aria-current'),
     ).toBe('page');
+    expect(screen.queryByRole('link', { name: /Leaderboard/ })).toBeNull();
   });
 
   it('keeps the visual utility actions mapped to existing routes', () => {

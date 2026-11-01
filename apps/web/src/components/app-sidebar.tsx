@@ -18,7 +18,6 @@ const navItems = [
   { href: '/',          icon: LayoutDashboard, label: 'Overview'       },
   { href: '/discover',  icon: Compass,          label: 'Lookup'         },
   { href: '/watchlist', icon: ShieldCheck,      label: 'Watchlist'      },
-  { href: '/leaderboard', icon: Activity,       label: 'Leaderboard'    },
   { href: '/alerts',    icon: Bell,             label: 'Alerts'         },
 ];
 

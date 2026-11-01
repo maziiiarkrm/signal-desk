@@ -27,7 +27,6 @@ type Section =
   | 'wallet'
   | 'alerts'
   | 'watchlist'
-  | 'leaderboard'
   | 'settings';
 const sections: Record<
   Section,
@@ -67,13 +66,6 @@ const sections: Record<
     description:
       'Keep public trader profiles and wallet addresses together for ongoing research.',
     placeholder: 'Search your watchlist',
-  },
-  leaderboard: {
-    title: 'Leaderboard',
-    subtitle: 'Trader performance',
-    description:
-      'Rank traders using verified provider data over a selected time period.',
-    placeholder: 'Search leaderboard',
   },
   settings: {
     title: 'Settings',
@@ -116,9 +108,7 @@ export function ResearchWorkspace({
       ? `/backend/api/v1/traders/${encodeURIComponent(identifier)}`
       : section === 'wallet' && identifier
         ? `/backend/api/v1/wallet-explorer/${selectedWalletChain === 'svm' ? 'solana' : 'robinhood'}/${encodeURIComponent(identifier)}`
-        : section === 'leaderboard'
-          ? '/backend/api/v1/leaderboard'
-          : null;
+        : null;
   useEffect(() => {
     if (!endpoint) {
       setResource({ status: 'idle' });

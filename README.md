@@ -27,7 +27,7 @@ pnpm db:migrate
 pnpm dev
 ```
 
-The web app is at http://localhost:3000, API at http://localhost:4000, API health at http://localhost:4000/health, and worker health at http://localhost:4001/health. The dashboard sections are available at `/`, `/discover`, `/traders/:handle`, `/wallets`, `/wallets/:address`, `/trades`, `/positions`, `/feed`, `/watchlist`, `/leaderboard`, and `/settings`. The database uses a persistent `postgres_data` volume. Set `DATABASE_URL` in `.env` to connect Prisma. If host port 5432 is already occupied, choose a free `POSTGRES_HOST_PORT` and update the port in `DATABASE_URL` to match. The checked-in `.env.example` has local development placeholders only.
+The web app is at http://localhost:3000, API at http://localhost:4000, API health at http://localhost:4000/health, and worker health at http://localhost:4001/health. The dashboard sections are available at `/`, `/discover`, `/traders/:handle`, `/wallets`, `/wallets/:address`, `/trades`, `/positions`, `/feed`, `/watchlist`, and `/settings`. The database uses a persistent `postgres_data` volume. Set `DATABASE_URL` in `.env` to connect Prisma. If host port 5432 is already occupied, choose a free `POSTGRES_HOST_PORT` and update the port in `DATABASE_URL` to match. The checked-in `.env.example` has local development placeholders only.
 
 To add schema migrations, run `pnpm --filter @cti/api exec prisma migrate dev --name describe-change`. To seed the database, run `pnpm db:seed`; it intentionally inserts no fabricated market data.
 
