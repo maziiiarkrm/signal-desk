@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import React from 'react';
-import { useEffect, useId, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   ArrowRight,
   Activity,
@@ -560,6 +560,8 @@ function AccountPanel() {
   } | null>(null);
   const [message, setMessage] = useState('Checking account…');
   const [busy, setBusy] = useState(false);
+  const beginXSignInRef = useRef<() => void>(() => {});
+  const didAutoStartX = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -591,15 +593,26 @@ function AccountPanel() {
       .catch(() => {
         if (active) {
           setAccount(null);
+          if (authResult === 'host_redirect') {
+            if (!didAutoStartX.current) {
+              didAutoStartX.current = true;
+              beginXSignInRef.current();
+            }
+            return;
+          }
           setMessage(
             authResult === 'cancelled'
               ? 'X sign-in was cancelled.'
               : authResult === 'unconfigured'
                 ? 'X sign-in is not configured on the server.'
+                : authResult === 'host_redirect'
+                  ? 'You were moved to the registered callback host. Continue X sign-in from this page.'
                 : authResult === 'invalid_state'
-                  ? 'X sign-in expired. Please try again.'
-                  : authResult === 'failed'
-                    ? 'X sign-in could not be completed. Please try again.'
+                  ? 'X sign-in did not match this browser session. For local testing, open http://127.0.0.1:3000/settings and try again.'
+                : authResult === 'failed'
+                  ? 'X sign-in could not be completed. Check the OAuth 2.0 Client ID, Client Secret, and callback URL.'
+                  : authResult === 'success'
+                    ? 'X authorized the app, but the Signal Desk session did not load. Reload and try again.'
                     : 'Sign in with X to use a private watchlist and alerts.',
           );
         }
@@ -615,11 +628,21 @@ function AccountPanel() {
     try {
       const response = await fetch('/backend/api/v1/auth/x/start');
       const payload = (await response.json()) as {
-        data?: { authorizationUrl: string };
+        data?: { authorizationUrl: string; callbackOrigin: string };
         error?: { message?: string };
       };
-      if (!response.ok || !payload.data?.authorizationUrl)
+      if (
+        !response.ok ||
+        !payload.data?.authorizationUrl ||
+        !payload.data.callbackOrigin
+      )
         throw new Error(payload.error?.message ?? 'Could not start X sign-in.');
+      if (window.location.origin !== payload.data.callbackOrigin) {
+        const callbackSettings = new URL('/settings', payload.data.callbackOrigin);
+        callbackSettings.searchParams.set('x_auth', 'host_redirect');
+        window.location.assign(callbackSettings.toString());
+        return;
+      }
       window.location.assign(payload.data.authorizationUrl);
     } catch (error) {
       setMessage(
@@ -629,6 +652,7 @@ function AccountPanel() {
       setBusy(false);
     }
   }
+  beginXSignInRef.current = () => void beginXSignIn();
 
   async function signOut() {
     setBusy(true);

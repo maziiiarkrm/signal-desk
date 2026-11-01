@@ -50,6 +50,7 @@ describe('API integration', () => {
     expect(authorizationUrl.searchParams.get('scope')).toBe('users.read');
     expect(authorizationUrl.searchParams.get('code_challenge_method')).toBe('S256');
     expect(authorizationUrl.searchParams.get('state')).toHaveLength(43);
+    expect(response.json().data.callbackOrigin).toBe('http://localhost:3000');
 
     const stateCookie = String(response.headers['set-cookie']).split(';')[0]!;
     const cancelled = await app.inject({

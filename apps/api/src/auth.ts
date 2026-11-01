@@ -136,7 +136,12 @@ export function registerAuthRoutes(
       code_challenge: challenge,
       code_challenge_method: 'S256',
     }).toString();
-    return { data: { authorizationUrl: authorizeUrl.toString() } };
+    return {
+      data: {
+        authorizationUrl: authorizeUrl.toString(),
+        callbackOrigin: new URL(config.redirectUri).origin,
+      },
+    };
   });
 
   app.get<{
