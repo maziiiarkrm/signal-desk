@@ -336,7 +336,7 @@ export function ComboWatchlists() {
         <div className="combo-selectors">
           <fieldset className="combo-selector">
             <legend>HOLDERS</legend>
-            <p>Select private people and/or standalone wallets.</p>
+            <p>Select private traders and/or standalone wallets.</p>
             {catalog.people.map((person) => (
               <label key={person.id} className="combo-option">
                 <input
@@ -347,7 +347,7 @@ export function ComboWatchlists() {
                 <span>
                   {person.name}{' '}
                   <small>
-                    Person grouping · {person.wallets.length} wallet(s)
+                    Trader · {person.wallets.length} wallet(s)
                   </small>
                 </span>
               </label>
@@ -369,7 +369,7 @@ export function ComboWatchlists() {
             ))}
             {!catalog.people.length && !catalog.wallets.length && (
               <span className="catalog-empty">
-                Add people or standalone wallets in your watchlist first.
+                Add traders or standalone wallets in your watchlist first.
               </span>
             )}
           </fieldset>
@@ -451,7 +451,7 @@ export function ComboWatchlists() {
           )}
         </div>
         <p className="catalog-private-note">
-          A person counts once per coin, using only wallets on that coin’s
+          A trader counts once per coin, using only wallets on that coin’s
           network. Stale holdings make the result indeterminate.
         </p>
         <div className="catalog-actions">

@@ -18,6 +18,7 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
   const solanaAddress = 'So11111111111111111111111111111111111111112';
   const evmAddress = `0x${suffix.padEnd(40, 'a').slice(0, 40)}`;
   const monitoredWallet = Keypair.generate().publicKey.toBase58();
+  const lookupTraderWallet = Keypair.generate().publicKey.toBase58();
   const previousWorkerToken = process.env.WORKER_INGEST_TOKEN;
 
   afterAll(async () => {
@@ -84,6 +85,17 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
     });
     expect(unauthenticated.statusCode).toBe(401);
 
+    const coinLookup = await app.inject({
+      method: 'GET',
+      url: `/api/v1/coins/lookup/solana/${solanaAddress}`,
+    });
+    expect(coinLookup.statusCode).toBe(200);
+    expect(coinLookup.json().data).toMatchObject({
+      network: 'solana',
+      address: solanaAddress,
+      metadataStatus: 'unresolved',
+    });
+
     const personResponse = await app.inject({
       method: 'POST',
       url: '/api/v1/watchlist/people',
@@ -92,6 +104,51 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
     });
     expect(personResponse.statusCode).toBe(201);
     const personId = personResponse.json().data.id as string;
+
+    const lookupTraderName = `Lookup trader ${suffix}`;
+    const lookupTrader = await app.inject({
+      method: 'POST',
+      url: '/api/v1/watchlist/people',
+      headers: headers(userA),
+      payload: {
+        name: lookupTraderName,
+        wallet: {
+          network: 'solana',
+          address: lookupTraderWallet,
+        },
+      },
+    });
+    expect(lookupTrader.statusCode).toBe(201);
+    expect(lookupTrader.json().data).toMatchObject({
+      name: lookupTraderName,
+      wallets: [
+        {
+          network: 'solana',
+          address: lookupTraderWallet,
+          label: null,
+        },
+      ],
+    });
+    const catalogAfterLookupSave = await app.inject({
+      method: 'GET',
+      url: '/api/v1/watchlist/catalog',
+      headers: { cookie: userA.cookie },
+    });
+    expect(catalogAfterLookupSave.json().data.people).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: lookupTraderName }),
+      ]),
+    );
+    expect(catalogAfterLookupSave.json().data.wallets).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ address: lookupTraderWallet }),
+      ]),
+    );
+    expect(catalogAfterLookupSave.json().data.legacyWallets).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ subject: lookupTraderWallet }),
+      ]),
+    );
 
     const walletResponse = await app.inject({
       method: 'POST',

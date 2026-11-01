@@ -9,10 +9,16 @@ import {
   Activity,
   AtSign,
   Bell,
+  BookmarkPlus,
+  Check,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
+  Plus,
   Search,
   ShieldCheck,
   Sparkles,
+  UserRound,
   Wallet,
 } from 'lucide-react';
 import { ProviderStatus } from './provider-status';
@@ -29,15 +35,29 @@ type Section =
   | 'alerts'
   | 'watchlist'
   | 'settings';
+type LookupMode = 'trader' | 'wallet' | 'coin';
+type CoinLookupResult = {
+  network: 'solana' | 'robinhood';
+  address: string;
+  metadataName: string | null;
+  metadataSymbol: string | null;
+  metadataSource: string | null;
+  metadataStatus: string;
+  metadataFetchedAt: string;
+};
+type CoinLookupState =
+  | { status: 'loading' }
+  | { status: 'ready'; data: CoinLookupResult }
+  | { status: 'error'; message: string };
 const sections: Record<
   Section,
   { title: string; subtitle: string; description: string; placeholder: string }
 > = {
   discover: {
     title: 'Lookup',
-    subtitle: 'Find traders and wallets',
+    subtitle: 'Find wallets, traders, and coins',
     description:
-      'Search public trader profiles or inspect an on-chain wallet.',
+      'Inspect a wallet or smart contract, or search a public trader profile.',
     placeholder: 'Search by X handle',
   },
   trader: {
@@ -86,17 +106,21 @@ export function ResearchWorkspace({
   section: Section;
   identifier?: string;
   walletChain?: 'svm' | 'evm';
-  initialLookupMode?: 'trader' | 'wallet';
+  initialLookupMode?: LookupMode;
 }) {
   const router = useRouter();
   const [search, setSearch] = useState(identifier ?? '');
   const [searchError, setSearchError] = useState('');
-  const [lookupMode, setLookupMode] = useState<'trader' | 'wallet'>(
-    initialLookupMode ?? 'wallet',
+  const [lookupMode, setLookupMode] = useState<LookupMode>(
+    initialLookupMode ?? (section === 'discover' ? 'coin' : 'wallet'),
   );
   const [selectedWalletChain, setSelectedWalletChain] = useState<'svm' | 'evm'>(
     walletChain ?? (identifier?.startsWith('0x') ? 'evm' : 'svm'),
   );
+  const [selectedCoinNetwork, setSelectedCoinNetwork] = useState<'solana' | 'robinhood'>('solana');
+  const [coinLookup, setCoinLookup] = useState<CoinLookupState | null>(null);
+  const [coinSaveStatus, setCoinSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [coinSaveError, setCoinSaveError] = useState('');
   const [resource, setResource] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'error';
     payload?: unknown;
@@ -141,20 +165,53 @@ export function ResearchWorkspace({
       });
     return () => controller.abort();
   }, [endpoint]);
-  function submitSearch(event: FormEvent<HTMLFormElement>) {
+  async function submitSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (section === 'discover' && lookupMode === 'trader') return;
     const value = search.trim().replace(/^@/, '');
     if (!value) {
       setSearchError(
-        lookupMode === 'wallet'
-          ? 'Enter a wallet address.'
-          : 'Enter a trader search term.',
+        lookupMode === 'coin'
+          ? 'Enter a smart-contract or mint address.'
+          : lookupMode === 'wallet'
+            ? 'Enter a wallet address.'
+            : 'Enter a trader search term.',
       );
       return;
     }
     const isBase58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value);
     const isEvmAddr = /^0x[0-9a-fA-F]{40}$/.test(value);
+    if (section === 'discover' && lookupMode === 'coin') {
+      if (selectedCoinNetwork === 'robinhood' && !isEvmAddr) {
+        setSearchError('Enter a valid Robinhood Chain contract address (0x…).');
+        return;
+      }
+      if (selectedCoinNetwork === 'solana' && !isBase58) {
+        setSearchError('Enter a valid Solana mint address (base58).');
+        return;
+      }
+      setSearchError('');
+      setCoinLookup({ status: 'loading' });
+      setCoinSaveStatus('idle');
+      setCoinSaveError('');
+      try {
+        const response = await fetch(
+          `/backend/api/v1/coins/lookup/${selectedCoinNetwork}/${encodeURIComponent(value)}`,
+        );
+        if (!response.ok) {
+          const error = await readApiError(response);
+          throw new Error(error.message ?? `Coin lookup failed (HTTP ${response.status}).`);
+        }
+        const payload = (await response.json()) as { data: CoinLookupResult };
+        setCoinLookup({ status: 'ready', data: payload.data });
+      } catch (error) {
+        setCoinLookup({
+          status: 'error',
+          message: error instanceof Error ? error.message : 'Coin lookup failed.',
+        });
+      }
+      return;
+    }
     if (section === 'discover' && lookupMode === 'wallet') {
       if (selectedWalletChain === 'evm') {
         if (!isEvmAddr) { setSearchError('Enter a valid Robinhood Chain address (0x…).'); return; }
@@ -185,14 +242,44 @@ export function ResearchWorkspace({
     }
     router.push(`/traders/${encodeURIComponent(value)}`);
   }
-  function selectLookupMode(mode: 'trader' | 'wallet') {
+  function selectLookupMode(mode: LookupMode) {
     if (section === 'wallet') {
       if (mode === 'trader') router.push('/discover?mode=trader');
+      if (mode === 'coin') router.push('/discover?mode=coin');
       return;
     }
     setLookupMode(mode);
     setSearch('');
     setSearchError('');
+    setCoinLookup(null);
+    setCoinSaveStatus('idle');
+    setCoinSaveError('');
+    if (mode === 'coin')
+      setSelectedCoinNetwork(selectedWalletChain === 'svm' ? 'solana' : 'robinhood');
+  }
+
+  async function saveCoinToWatchlist() {
+    if (coinLookup?.status !== 'ready') return;
+    setCoinSaveStatus('saving');
+    setCoinSaveError('');
+    try {
+      const response = await fetchWithCsrf('/backend/api/v1/watchlist/coins', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          network: coinLookup.data.network,
+          address: coinLookup.data.address,
+        }),
+      });
+      if (!response.ok) {
+        const error = await readApiError(response);
+        throw new Error(error.message ?? `Could not add coin (HTTP ${response.status}).`);
+      }
+      setCoinSaveStatus('saved');
+    } catch (error) {
+      setCoinSaveStatus('error');
+      setCoinSaveError(error instanceof Error ? error.message : 'Could not add coin to the watchlist.');
+    }
   }
   return (
     <section className="main-area">
@@ -214,7 +301,7 @@ export function ResearchWorkspace({
             <div>
               <div className="eyebrow">
                 <span className={section === 'discover' ? 'green-dot pulse-dot' : 'green-dot'} />
-                {section === 'discover' ? 'TRADER AND WALLET LOOKUP' : details.subtitle.toUpperCase()}
+                {section === 'discover' ? 'COIN, WALLET AND TRADER LOOKUP' : details.subtitle.toUpperCase()}
               </div>
               <h1>{details.title}</h1>
               <p>{details.description}</p>
@@ -228,16 +315,117 @@ export function ResearchWorkspace({
                 section === 'discover' ? (
                   <div className="discover-search-card panel">
                     <LookupModeTabs selected={lookupMode} onSelect={selectLookupMode} />
-                    {lookupMode === 'trader' ? (
+                    {lookupMode === 'coin' ? (
                       <>
-                        <div className="provider-tabs source-tabs">
+                        <div className="provider-tabs network-tabs coin-network-tabs" role="group" aria-label="Select coin chain">
                           <button
                             type="button"
-                            className="provider-tab active"
+                            className={`provider-tab${selectedCoinNetwork === 'solana' ? ' active' : ''}`}
+                            aria-pressed={selectedCoinNetwork === 'solana'}
+                            onClick={() => {
+                              setSelectedCoinNetwork('solana');
+                              setSearch('');
+                              setSearchError('');
+                              setCoinLookup(null);
+                              setCoinSaveStatus('idle');
+                            }}
+                          >
+                            <SolLogo size={28} />
+                            <span className="network-option-copy">
+                              <b>Solana</b>
+                              <small>Solana network</small>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`provider-tab${selectedCoinNetwork === 'robinhood' ? ' active' : ''}`}
+                            aria-pressed={selectedCoinNetwork === 'robinhood'}
+                            onClick={() => {
+                              setSelectedCoinNetwork('robinhood');
+                              setSearch('');
+                              setSearchError('');
+                              setCoinLookup(null);
+                              setCoinSaveStatus('idle');
+                            }}
+                          >
+                            <RobinhoodChainLogo size={28} />
+                            <span className="network-option-copy">
+                              <b>Robinhood Chain</b>
+                              <small>EVM network</small>
+                            </span>
+                          </button>
+                        </div>
+                        <form className="discover-search-form" onSubmit={submitSearch}>
+                          <Search size={16} />
+                          <input
+                            aria-label="Smart contract address"
+                            placeholder="Paste smart contract address…"
+                            value={search}
+                            onChange={(event) => {
+                              setSearch(event.target.value);
+                              setSearchError('');
+                              setCoinLookup(null);
+                              setCoinSaveStatus('idle');
+                            }}
+                          />
+                          <button type="submit" disabled={coinLookup?.status === 'loading'}>
+                            {coinLookup?.status === 'loading' ? 'Looking up…' : 'Look up coin'}
+                          </button>
+                        </form>
+                        {searchError && (
+                          <p className="input-error discover-search-error" role="alert">
+                            {searchError}
+                          </p>
+                        )}
+                        {coinLookup?.status === 'loading' && (
+                          <p className="coin-lookup-state" role="status">Checking public token metadata…</p>
+                        )}
+                        {coinLookup?.status === 'error' && (
+                          <p className="input-error coin-lookup-state" role="alert">{coinLookup.message}</p>
+                        )}
+                        {coinLookup?.status === 'ready' && (
+                          <section className="coin-lookup-result">
+                            <div className="coin-lookup-result-heading">
+                              <div>
+                                <span className="lookup-result-network">{coinLookup.data.network === 'solana' ? 'Solana token' : 'Robinhood Chain token'}</span>
+                                <h2>{coinLookup.data.metadataName || coinLookup.data.metadataSymbol || 'Token metadata unavailable'}</h2>
+                                {coinLookup.data.metadataName && coinLookup.data.metadataSymbol && (
+                                  <span className="lookup-result-symbol">{coinLookup.data.metadataSymbol}</span>
+                                )}
+                              </div>
+                              <span className="monitoring-status">{coinLookup.data.metadataStatus.replaceAll('_', ' ')}</span>
+                            </div>
+                            <div className="coin-lookup-address">
+                              <span>Smart contract</span>
+                              <code>{coinLookup.data.address}</code>
+                            </div>
+                            <div className="coin-lookup-actions">
+                              <button
+                                className="subtle-button"
+                                type="button"
+                                onClick={() => void saveCoinToWatchlist()}
+                                disabled={coinSaveStatus === 'saving' || coinSaveStatus === 'saved'}
+                              >
+                                {coinSaveStatus === 'saving' ? 'Saving…' : coinSaveStatus === 'saved' ? 'Added to watchlist' : 'Add coin to watchlist'}
+                              </button>
+                              {coinSaveStatus === 'error' && <span role="alert">{coinSaveError}</span>}
+                            </div>
+                          </section>
+                        )}
+                      </>
+                    ) : lookupMode === 'trader' ? (
+                      <>
+                        <div className="provider-tabs network-tabs trader-provider-tabs">
+                          <button
+                            type="button"
+                            className="provider-tab"
                             disabled
                           >
                             <img src="/fomo-logo.png" alt="" className="provider-tab-logo" />
-                            FOMO
+                            <span className="network-option-copy">
+                              <b>FOMO</b>
+                              <small>Trader profiles</small>
+                            </span>
                             <span className="provider-soon-badge">Soon</span>
                           </button>
                           <button
@@ -246,7 +434,10 @@ export function ResearchWorkspace({
                             disabled
                           >
                             <img src="/pumpfun-logo.png" alt="" className="provider-tab-logo" />
-                            Pump.fun
+                            <span className="network-option-copy">
+                              <b>Pump.fun</b>
+                              <small>Trader profiles</small>
+                            </span>
                             <span className="provider-soon-badge">Soon</span>
                           </button>
                         </div>
@@ -288,7 +479,7 @@ export function ResearchWorkspace({
                           </button>
                         </div>
                       </>
-                    ) : (
+                    ) : lookupMode === 'wallet' ? (
                       <>
                         <div className="provider-tabs network-tabs" role="group" aria-label="Select network">
                           <button
@@ -341,6 +532,104 @@ export function ResearchWorkspace({
                           <p className="input-error discover-search-error" role="alert">
                             {searchError}
                           </p>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div className="provider-tabs network-tabs coin-network-tabs" role="group" aria-label="Select coin chain">
+                          <button
+                            type="button"
+                            className={`provider-tab${selectedCoinNetwork === 'solana' ? ' active' : ''}`}
+                            aria-pressed={selectedCoinNetwork === 'solana'}
+                            onClick={() => {
+                              setSelectedCoinNetwork('solana');
+                              setSearch('');
+                              setSearchError('');
+                              setCoinLookup(null);
+                              setCoinSaveStatus('idle');
+                            }}
+                          >
+                            <SolLogo size={28} />
+                            <span className="network-option-copy">
+                              <b>Solana</b>
+                              <small>Solana network</small>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`provider-tab${selectedCoinNetwork === 'robinhood' ? ' active' : ''}`}
+                            aria-pressed={selectedCoinNetwork === 'robinhood'}
+                            onClick={() => {
+                              setSelectedCoinNetwork('robinhood');
+                              setSearch('');
+                              setSearchError('');
+                              setCoinLookup(null);
+                              setCoinSaveStatus('idle');
+                            }}
+                          >
+                            <RobinhoodChainLogo size={28} />
+                            <span className="network-option-copy">
+                              <b>Robinhood Chain</b>
+                              <small>EVM network</small>
+                            </span>
+                          </button>
+                        </div>
+                        <form className="discover-search-form" onSubmit={submitSearch}>
+                          <Search size={16} />
+                          <input
+                            aria-label="Smart contract address"
+                            placeholder={selectedCoinNetwork === 'solana' ? 'Paste Solana token mint…' : 'Paste Robinhood Chain contract (0x…)'}
+                            value={search}
+                            onChange={(event) => {
+                              setSearch(event.target.value);
+                              setSearchError('');
+                              setCoinLookup(null);
+                              setCoinSaveStatus('idle');
+                            }}
+                          />
+                          <button type="submit" disabled={coinLookup?.status === 'loading'}>
+                            {coinLookup?.status === 'loading' ? 'Looking up…' : 'Look up coin'}
+                          </button>
+                        </form>
+                        {searchError && (
+                          <p className="input-error discover-search-error" role="alert">
+                            {searchError}
+                          </p>
+                        )}
+                        {coinLookup?.status === 'loading' && (
+                          <p className="coin-lookup-state" role="status">Checking public token metadata…</p>
+                        )}
+                        {coinLookup?.status === 'error' && (
+                          <p className="input-error coin-lookup-state" role="alert">{coinLookup.message}</p>
+                        )}
+                        {coinLookup?.status === 'ready' && (
+                          <section className="coin-lookup-result">
+                            <div className="coin-lookup-result-heading">
+                              <div>
+                                <span className="lookup-result-network">{coinLookup.data.network === 'solana' ? 'Solana token' : 'Robinhood Chain token'}</span>
+                                <h2>{coinLookup.data.metadataName || coinLookup.data.metadataSymbol || 'Token metadata unavailable'}</h2>
+                                {coinLookup.data.metadataName && coinLookup.data.metadataSymbol && (
+                                  <span className="lookup-result-symbol">{coinLookup.data.metadataSymbol}</span>
+                                )}
+                              </div>
+                              <span className="monitoring-status">{coinLookup.data.metadataStatus.replaceAll('_', ' ')}</span>
+                            </div>
+                            <div className="coin-lookup-address">
+                              <span>Smart contract</span>
+                              <code>{coinLookup.data.address}</code>
+                            </div>
+                            <div className="coin-lookup-actions">
+                              <button
+                                className="subtle-button"
+                                type="button"
+                                onClick={() => void saveCoinToWatchlist()}
+                                disabled={coinSaveStatus === 'saving' || coinSaveStatus === 'saved'}
+                              >
+                                {coinSaveStatus === 'saving' ? 'Saving…' : coinSaveStatus === 'saved' ? 'Added to watchlist' : 'Add coin to watchlist'}
+                              </button>
+                              {coinSaveStatus === 'error' && <span role="alert">{coinSaveError}</span>}
+                            </div>
+                          </section>
                         )}
                       </>
                     )}
@@ -419,9 +708,6 @@ export function ResearchWorkspace({
                   kind="fomo"
                 />
               )}
-              {section === 'wallet' && identifier && (
-                <SaveResearchButton subject={identifier} kind="wallet" initialChain={selectedWalletChain} />
-              )}
               {section === 'watchlist' ? (
                 <>
                   <WatchlistCatalog />
@@ -449,13 +735,18 @@ export function ResearchWorkspace({
                   </section>
                 )
               )}
+              {section === 'wallet' && identifier && (
+                <SaveResearchButton subject={identifier} kind="wallet" initialChain={selectedWalletChain} />
+              )}
               {section === 'discover' ? (
                 <div className="lookup-guidance">
                   <ShieldCheck size={15} aria-hidden="true" />
                   <span>
                     {lookupMode === 'wallet'
                       ? 'Read-only lookup · no wallet connection required'
-                      : 'Search public profiles · read-only research'}
+                      : lookupMode === 'coin'
+                        ? 'Read-only contract lookup · public metadata only'
+                        : 'Search public profiles · read-only research'}
                   </span>
                 </div>
               ) : section !== 'alerts' ? (
@@ -482,19 +773,18 @@ function LookupModeTabs({
   selected,
   onSelect,
 }: {
-  selected: 'trader' | 'wallet';
-  onSelect: (mode: 'trader' | 'wallet') => void;
+  selected: LookupMode;
+  onSelect: (mode: LookupMode) => void;
 }) {
   return (
     <div className="provider-tabs lookup-mode-tabs" role="group" aria-label="Search by">
       <button
         type="button"
-        className={`provider-tab${selected === 'trader' ? ' active' : ''}`}
-        aria-pressed={selected === 'trader'}
-        onClick={() => onSelect('trader')}
+        className={`provider-tab${selected === 'coin' ? ' active' : ''}`}
+        aria-pressed={selected === 'coin'}
+        onClick={() => onSelect('coin')}
       >
-        <span>Trader profile</span>
-        <span className="lookup-mode-soon" aria-hidden="true">Coming soon</span>
+        Coin
       </button>
       <button
         type="button"
@@ -503,6 +793,15 @@ function LookupModeTabs({
         onClick={() => onSelect('wallet')}
       >
         Wallet address
+      </button>
+      <button
+        type="button"
+        className={`provider-tab${selected === 'trader' ? ' active' : ''}`}
+        aria-pressed={selected === 'trader'}
+        onClick={() => onSelect('trader')}
+      >
+        <span>Trader profile</span>
+        <span className="lookup-mode-soon" aria-hidden="true">Coming soon</span>
       </button>
     </div>
   );
@@ -513,39 +812,6 @@ function SettingsPanel() {
     <div className="settings-grid">
       <AccountPanel />
       <AlertDeliverySettings />
-      <section className="panel settings-card">
-        <div className="settings-title">
-          <div className="metric-icon teal">
-            <ShieldCheck size={16} />
-          </div>
-          <div>
-            <h2>Public data providers</h2>
-            <p>Provider connections run on the server only.</p>
-          </div>
-        </div>
-        <ProviderStatus />
-        <p className="settings-note">
-          FOMO API and Bitquery use metered provider plans. Add keys only to the
-          server-side <code>.env</code>. The worker stream and recurring sync
-          stay disabled unless explicitly enabled there.
-        </p>
-      </section>
-      <section className="panel settings-card">
-        <div className="settings-title">
-          <div className="metric-icon blue">
-            <ShieldCheck size={16} />
-          </div>
-          <div>
-            <h2>Read-only safeguards</h2>
-            <p>Designed for analysis, not transaction execution.</p>
-          </div>
-        </div>
-        <ul className="safeguards">
-          <li>No transaction signing or trading endpoints</li>
-          <li>No private-key or seed phrase collection</li>
-          <li>Public wallet addresses are treated as research identifiers</li>
-        </ul>
-      </section>
     </div>
   );
 }
@@ -700,9 +966,6 @@ function AccountPanel() {
           </b>
           {account.authProvider === 'x' && account.xUsername && (
             <small>@{account.xUsername} · Signed in with X</small>
-          )}
-          {account.authProvider === 'x' && !account.email && (
-            <small>Email alerts are unavailable on X-only accounts.</small>
           )}
           {account.email && !account.emailVerified && (
             <small>Email verification is required for email alerts.</small>
@@ -1077,21 +1340,69 @@ function SaveResearchButton({
 }) {
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState('');
-  const [chain, setChain] = useState<'svm' | 'evm'>(
-    initialChain ?? (subject.startsWith('0x') ? 'evm' : 'svm'),
-  );
-  const [label, setLabel] = useState('');
+  const [walletSaveView, setWalletSaveView] = useState<'choices' | 'traders' | 'create'>('choices');
+  const [traders, setTraders] = useState<Array<{ id: string; name: string; walletCount: number }>>([]);
+  const [tradersLoading, setTradersLoading] = useState(false);
+  const [traderName, setTraderName] = useState('');
+  const chain: 'svm' | 'evm' =
+    initialChain ?? (subject.startsWith('0x') ? 'evm' : 'svm');
+
+  async function saveWallet(path: string, body: Record<string, unknown>) {
+    setStatus('saving');
+    setErrorMessage('');
+    try {
+      const response = await fetchWithCsrf(path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const error = await readApiError(response);
+        throw new Error(
+          response.status >= 500
+            ? `The API could not save this item. Check that the database is running and migrations are applied${error.requestId ? ` (request ${error.requestId})` : ''}.`
+            : error.message ?? `Could not save this item (HTTP ${response.status}).`,
+        );
+      }
+      setStatus('saved');
+    } catch (error) {
+      setStatus('error');
+      setErrorMessage(error instanceof Error ? error.message : 'Could not save this item.');
+    }
+  }
+
+  async function loadTraders() {
+    setWalletSaveView('traders');
+    setTradersLoading(true);
+    setErrorMessage('');
+    try {
+      const response = await fetch('/backend/api/v1/watchlist/catalog');
+      if (!response.ok) {
+        const error = await readApiError(response);
+        throw new Error(error.message ?? `Could not load traders (HTTP ${response.status}).`);
+      }
+      const payload = (await response.json()) as {
+        data?: { people?: Array<{ id: string; name: string; wallets?: unknown[] }> };
+      };
+      setTraders((payload.data?.people ?? []).map((trader) => ({
+        id: trader.id,
+        name: trader.name,
+        walletCount: trader.wallets?.length ?? 0,
+      })));
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Could not load traders.');
+    } finally {
+      setTradersLoading(false);
+    }
+  }
 
   async function save() {
     setStatus('saving');
     setErrorMessage('');
     try {
-      const body: Record<string, string> = { subject, kind };
-      if (kind === 'wallet') {
-        body.chain = chain;
-        if (label.trim()) body.label = label.trim();
-      }
-      const response = await fetchWithCsrf('/backend/api/v1/watchlist', {
+      const path = '/backend/api/v1/watchlist';
+      const body: Record<string, unknown> = { subject, kind };
+      const response = await fetchWithCsrf(path, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
@@ -1131,51 +1442,200 @@ function SaveResearchButton({
     );
   }
 
+  const wallet = {
+    network: chain === 'svm' ? 'solana' : 'robinhood',
+    address: subject,
+  };
+
   return (
-    <div className="save-wallet-form">
-      <div className="chain-picker">
-        <button
-          type="button"
-          className={`chain-btn${chain === 'svm' ? ' active' : ''}`}
-          onClick={() => setChain('svm')}
+    <section className="wallet-save-card" aria-label="Save wallet to watchlist">
+      <header className="wallet-save-heading">
+        <span className="wallet-save-heading-icon" aria-hidden="true">
+          {status === 'saved' ? <Check size={18} /> : <BookmarkPlus size={18} />}
+        </span>
+        <div className="wallet-save-heading-copy">
+          <span className="wallet-save-eyebrow">YOUR WATCHLIST</span>
+          <h3>{status === 'saved' ? 'Wallet saved' : 'Save this wallet'}</h3>
+          <p role={status === 'saved' ? 'status' : undefined}>
+            {status === 'saved'
+              ? walletSaveView === 'choices'
+                ? 'Added to your standalone wallets.'
+                : walletSaveView === 'create'
+                  ? 'Trader created and wallet added.'
+                  : 'Added to the selected trader.'
+              : 'Choose how you want to organize this address.'}
+          </p>
+        </div>
+        <span className="wallet-save-chain">
+          {chain === 'svm' ? 'Solana' : 'Robinhood Chain'}
+        </span>
+      </header>
+
+      {status !== 'saved' && walletSaveView === 'choices' && (
+        <div className="wallet-save-option-grid">
+          <button
+            type="button"
+            className="wallet-save-option"
+            onClick={() => void saveWallet('/backend/api/v1/watchlist/wallets', {
+              ...wallet,
+              label: subject,
+            })}
+            disabled={status === 'saving'}
+          >
+            <span className="wallet-save-option-icon"><Wallet size={17} /></span>
+            <span className="wallet-save-option-copy">
+              <strong>{status === 'saving' ? 'Saving wallet…' : 'Standalone wallet'}</strong>
+              <small>Keep it separate from your Traders</small>
+            </span>
+            <ChevronRight className="wallet-save-option-arrow" size={17} />
+          </button>
+          <button
+            type="button"
+            className="wallet-save-option"
+            onClick={() => void loadTraders()}
+            disabled={status === 'saving' || tradersLoading}
+          >
+            <span className="wallet-save-option-icon"><UserRound size={17} /></span>
+            <span className="wallet-save-option-copy">
+              <strong>{tradersLoading ? 'Loading Traders…' : 'Add to a Trader'}</strong>
+              <small>Group this wallet with a saved Trader</small>
+            </span>
+            <ChevronRight className="wallet-save-option-arrow" size={17} />
+          </button>
+        </div>
+      )}
+
+      {status !== 'saved' && walletSaveView === 'traders' && (
+        <div className="wallet-save-subview">
+          <div className="wallet-save-subview-heading">
+            <button
+              type="button"
+              className="wallet-save-back"
+              aria-label="Back to save options"
+              onClick={() => { setWalletSaveView('choices'); setErrorMessage(''); }}
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <div>
+              <h4>Choose a Trader</h4>
+              <p>Select an existing Trader or create a new one.</p>
+            </div>
+          </div>
+          {tradersLoading ? (
+            <div className="wallet-save-loading" role="status">Loading your Traders…</div>
+          ) : (
+            <>
+              {traders.length > 0 ? (
+                <div className="wallet-save-trader-list" aria-label="Saved Traders">
+                  {traders.map((trader) => (
+                    <button
+                      key={trader.id}
+                      type="button"
+                      className="wallet-save-trader-option"
+                      disabled={status === 'saving'}
+                      onClick={() => void saveWallet('/backend/api/v1/watchlist/people', {
+                        name: trader.name,
+                        wallet,
+                      })}
+                    >
+                      <span className="wallet-save-trader-avatar" aria-hidden="true">
+                        {trader.name.trim().slice(0, 1).toUpperCase() || <UserRound size={16} />}
+                      </span>
+                      <span className="wallet-save-trader-copy">
+                        <strong title={trader.name}>{trader.name}</strong>
+                        <small>{trader.walletCount} {trader.walletCount === 1 ? 'wallet' : 'wallets'}</small>
+                      </span>
+                      <span className="wallet-save-trader-cta">
+                        {status === 'saving' ? 'Adding…' : 'Add wallet'}
+                        <ChevronRight size={15} />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="wallet-save-empty-traders">
+                  <span className="wallet-save-empty-icon"><UserRound size={17} /></span>
+                  <div><strong>No Traders yet</strong><small>Create one to keep this wallet organized.</small></div>
+                </div>
+              )}
+              <button
+                type="button"
+                className="wallet-save-create-link"
+                onClick={() => { setWalletSaveView('create'); setErrorMessage(''); }}
+                disabled={status === 'saving'}
+              >
+                <Plus size={16} /> Create a new Trader
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {status !== 'saved' && walletSaveView === 'create' && (
+        <form
+          className="wallet-save-create-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void saveWallet('/backend/api/v1/watchlist/people', {
+              ...(traderName.trim() ? { name: traderName.trim() } : {}),
+              wallet,
+            });
+          }}
         >
-          <SolLogo size={18} />
-          SVM · Solana
-        </button>
-        <button
-          type="button"
-          className={`chain-btn${chain === 'evm' ? ' active' : ''}`}
-          onClick={() => setChain('evm')}
-        >
-          <RobinhoodChainLogo size={18} />
-          EVM · Robinhood Chain
-        </button>
-      </div>
-      <input
-        className="wallet-label-input"
-        type="text"
-        placeholder="Label (optional)"
-        value={label}
-        onChange={(e) => setLabel(e.target.value)}
-        maxLength={64}
-        disabled={status === 'saved'}
-      />
-      <button
-        className="subtle-button"
-        onClick={save}
-        disabled={status === 'saving' || status === 'saved'}
-      >
-        {status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved' : 'Add to watchlist'}
-      </button>
+          <div className="wallet-save-subview-heading">
+            <button
+              type="button"
+              className="wallet-save-back"
+              aria-label="Back to Traders"
+              onClick={() => setWalletSaveView('traders')}
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <div>
+              <h4>New Trader</h4>
+              <p>This wallet will be added as their first address.</p>
+            </div>
+          </div>
+          <label htmlFor="lookup-new-trader-name">Trader name <span>Optional</span></label>
+          <input
+            id="lookup-new-trader-name"
+            className="wallet-label-input"
+            type="text"
+            placeholder="Defaults to wallet address"
+            value={traderName}
+            onChange={(event) => setTraderName(event.target.value)}
+            maxLength={64}
+            disabled={status === 'saving'}
+          />
+          <div className="wallet-save-form-actions">
+            <button
+              className="wallet-save-submit"
+              type="submit"
+              disabled={status === 'saving'}
+            >
+              {status === 'saving' ? 'Creating Trader…' : 'Create Trader & Add Wallet'}
+              <ArrowRight size={15} />
+            </button>
+            <button
+              type="button"
+              className="wallet-save-cancel"
+              onClick={() => setWalletSaveView('traders')}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
       {status === 'error' && (
-        <span role="alert">
+        <p className="wallet-save-error" role="alert">
           {errorMessage}{' '}
           {errorMessage.toLowerCase().includes('sign in') && (
             <Link href="/settings">Open Settings</Link>
           )}
-        </span>
+        </p>
       )}
-    </div>
+    </section>
   );
 }
 

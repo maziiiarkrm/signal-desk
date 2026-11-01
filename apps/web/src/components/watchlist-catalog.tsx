@@ -252,7 +252,7 @@ export function WatchlistCatalog() {
                   '/backend/api/v1/watchlist/people',
                   'POST',
                   body,
-                  'Person added.',
+                  'Trader added.',
                 )
               }
             />
@@ -286,14 +286,14 @@ export function WatchlistCatalog() {
             <header className="catalog-section-heading">
               <div>
                 <UserRound size={18} />
-                <h2>People</h2>
+                <h2>Traders</h2>
               </div>
-              <span>Private groups you create; not verified identities</span>
+              <span>Private trader entries; identities are not verified</span>
             </header>
             {catalog.people.length === 0 ? (
               <p className="catalog-empty">
-                No people yet. Add wallets by themselves or group them under a
-                person.
+                No traders yet. Wallets added from Lookup appear here with their
+                selected chain and name.
               </p>
             ) : (
               <div className="catalog-grid">
@@ -308,7 +308,7 @@ export function WatchlistCatalog() {
                         `/backend/api/v1/watchlist/people/${person.id}`,
                         'PATCH',
                         { name },
-                        'Person renamed.',
+                        'Trader renamed.',
                       )
                     }
                     onDelete={(event, walletLabels) =>
@@ -317,7 +317,7 @@ export function WatchlistCatalog() {
                         `/backend/api/v1/watchlist/people/${person.id}`,
                         'DELETE',
                         { walletLabels },
-                        'Person removed; wallets are standalone again.',
+                        'Trader removed; wallets are standalone again.',
                       )
                     }
                     onDetach={(event, walletId, label) =>
@@ -341,7 +341,7 @@ export function WatchlistCatalog() {
                 <Wallet size={18} />
                 <h2>Standalone wallets</h2>
               </div>
-              <span>A wallet assigned to a person uses that person’s name</span>
+              <span>A wallet assigned to a trader uses that trader’s name</span>
             </header>
             {catalog.wallets.length === 0 ? (
               <p className="catalog-empty">No standalone wallets.</p>
@@ -557,12 +557,12 @@ function PersonCreateForm({
         setName('');
       }}
     >
-      <h2>Add a person</h2>
-      <p>A private grouping for wallets you choose.</p>
+      <h2>Add a trader</h2>
+      <p>Create a private trader entry and group their wallets.</p>
       <label>
-        Name
+        Trader name
         <input
-          aria-label="Person name"
+          aria-label="Trader name"
           required
           maxLength={64}
           value={name}
@@ -570,7 +570,7 @@ function PersonCreateForm({
         />
       </label>
       <button className="subtle-button" type="submit" disabled={disabled}>
-        Create person
+        Create trader
       </button>
     </form>
   );
@@ -712,7 +712,7 @@ function PersonCard({
     <article className="panel catalog-card catalog-person-card">
       <form onSubmit={(event) => onRename(event, name)}>
         <label>
-          Person name
+          Trader name
           <input
             aria-label={`Rename ${person.name}`}
             required
@@ -726,7 +726,7 @@ function PersonCard({
         </button>
       </form>
       <p className="catalog-private-note">
-        Private grouping · not a verified identity
+        Trader entry · identity not verified
       </p>
       {person.wallets.length === 0 ? (
         <p className="catalog-empty">No wallets attached.</p>
@@ -771,7 +771,7 @@ function PersonCard({
           disabled={busy}
           onClick={() => setDeleting(true)}
         >
-          Delete person
+          Delete trader
         </button>
       ) : (
         <form
@@ -850,14 +850,14 @@ function StandaloneWalletCard({
       {people.length > 0 && (
         <form onSubmit={(event) => onUpdate(event, { personId })}>
           <label>
-            Assign to person
+            Assign to trader
             <select
-              aria-label={`Assign ${wallet.label} to person`}
+              aria-label={`Assign ${wallet.label} to trader`}
               required
               value={personId}
               onChange={(event) => setPersonId(event.target.value)}
             >
-              <option value="">Choose a person…</option>
+              <option value="">Choose a trader…</option>
               {people.map((person) => (
                 <option key={person.id} value={person.id}>
                   {person.name}

@@ -104,22 +104,95 @@ export function registerWatchlistCatalogRoutes(
     return { data: { people, wallets, coins, legacyWallets, existingEntries } };
   });
 
+  app.get<{ Params: { network: string; address: string } }>(
+    '/api/v1/coins/lookup/:network/:address',
+    async (request) => {
+      const input = z
+        .object({
+          network: watchlistNetworkSchema,
+          address: addressSchema,
+        })
+        .parse(request.params);
+      const normalizedAddress = normalizeWatchlistAddress(
+        input.network,
+        input.address,
+      );
+      const metadata = await metadataResolver.resolve(
+        input.network,
+        normalizedAddress,
+      );
+      return {
+        data: {
+          network: input.network,
+          address: normalizedAddress,
+          ...metadataFields(metadata),
+        },
+      };
+    },
+  );
+
   app.post('/api/v1/watchlist/people', async (request, reply) => {
     const user = await requireUser(request, reply, prisma, true);
     if (!user) return;
-    const input = z.object({ name: displayNameSchema }).parse(request.body);
-    const name = input.name.trim();
+    const input = z
+      .object({
+        name: displayNameSchema.optional(),
+        wallet: z
+          .object({
+            network: watchlistNetworkSchema,
+            address: addressSchema,
+          })
+          .optional(),
+      })
+      .strict()
+      .refine((value) => Boolean(value.name || value.wallet), {
+        message: 'Provide a trader name or wallet address.',
+      })
+      .parse(request.body);
+    const name = input.name?.trim() || input.wallet!.address.trim();
+    const normalizedName = name.toLowerCase();
+    const walletAddress = input.wallet?.address.trim();
+    const normalizedAddress = input.wallet
+      ? normalizeWatchlistAddress(input.wallet.network, input.wallet.address)
+      : null;
     try {
-      const person = await prisma.watchlistPerson.create({
-        data: { userId: user.id, name, normalizedName: name.toLowerCase() },
+      const trader = await prisma.$transaction(async (transaction) => {
+        let person = input.wallet
+          ? await transaction.watchlistPerson.findUnique({
+              where: { userId_normalizedName: { userId: user.id, normalizedName } },
+            })
+          : null;
+        if (!person)
+          person = await transaction.watchlistPerson.create({
+            data: { userId: user.id, name, normalizedName },
+          });
+        if (!input.wallet || !normalizedAddress || !walletAddress) return person;
+
+        await transaction.watchlistWallet.create({
+          data: {
+            userId: user.id,
+            personId: person.id,
+            network: input.wallet.network,
+            address: walletAddress,
+            normalizedAddress,
+            label: null,
+          },
+        });
+        const wallets = await transaction.watchlistWallet.findMany({
+          where: { userId: user.id, personId: person.id },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        });
+        return { ...person, wallets };
       });
-      return reply.status(201).send({ data: person });
+      return reply.status(201).send({ data: trader });
     } catch (error) {
       if (isUniqueConstraintError(error))
         return sendConflict(
           reply,
           request.id,
-          'A person with that name already exists.',
+          input.wallet
+            ? 'That wallet is already in your watchlist.'
+            : 'A trader with that name already exists.',
         );
       throw error;
     }
