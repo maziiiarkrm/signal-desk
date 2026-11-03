@@ -51,11 +51,11 @@ function metadataRefreshFields(metadata: TokenMetadataResult) {
 
 async function invalidatePersonCombos(
   prisma: PrismaClient,
-  userId: string,
+  workspaceId: string,
   personId: string,
 ) {
   await prisma.comboWatchlist.updateMany({
-    where: { userId, people: { some: { personId } } },
+    where: { workspaceId, people: { some: { personId } } },
     data: {
       evaluationStatus: 'indeterminate',
       evaluationError: 'HOLDER_MEMBERSHIP_CHANGED',
@@ -77,26 +77,26 @@ export function registerWatchlistCatalogRoutes(
     const [people, wallets, coins, legacyWallets, existingEntries] =
       await Promise.all([
         prisma.watchlistPerson.findMany({
-          where: { userId: user.id },
+          where: { workspaceId: user.workspace.id },
           include: {
             wallets: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
           },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         }),
         prisma.watchlistWallet.findMany({
-          where: { userId: user.id, personId: null },
+          where: { workspaceId: user.workspace.id, personId: null },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         }),
         prisma.watchedCoin.findMany({
-          where: { userId: user.id },
+          where: { workspaceId: user.workspace.id },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         }),
         prisma.watchlistEntry.findMany({
-          where: { userId: user.id, kind: 'wallet' },
+          where: { workspaceId: user.workspace.id, kind: 'wallet' },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         }),
         prisma.watchlistEntry.findMany({
-          where: { userId: user.id, kind: { not: 'wallet' } },
+          where: { workspaceId: user.workspace.id, kind: { not: 'wallet' } },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         }),
       ]);
@@ -159,18 +159,22 @@ export function registerWatchlistCatalogRoutes(
       const trader = await prisma.$transaction(async (transaction) => {
         let person = input.wallet
           ? await transaction.watchlistPerson.findUnique({
-              where: { userId_normalizedName: { userId: user.id, normalizedName } },
+              where: {
+                userId_normalizedName: { userId: user.id, normalizedName },
+                workspaceId: user.workspace.id,
+              },
             })
           : null;
         if (!person)
           person = await transaction.watchlistPerson.create({
-            data: { userId: user.id, name, normalizedName },
+            data: { userId: user.id, workspaceId: user.workspace.id, name, normalizedName },
           });
         if (!input.wallet || !normalizedAddress || !walletAddress) return person;
 
         await transaction.watchlistWallet.create({
           data: {
             userId: user.id,
+            workspaceId: user.workspace.id,
             personId: person.id,
             network: input.wallet.network,
             address: walletAddress,
@@ -179,7 +183,7 @@ export function registerWatchlistCatalogRoutes(
           },
         });
         const wallets = await transaction.watchlistWallet.findMany({
-          where: { userId: user.id, personId: person.id },
+          where: { workspaceId: user.workspace.id, personId: person.id },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         });
         return { ...person, wallets };
@@ -207,7 +211,7 @@ export function registerWatchlistCatalogRoutes(
       const input = z.object({ name: displayNameSchema }).parse(request.body);
       const name = input.name.trim();
       const existing = await prisma.watchlistPerson.findFirst({
-        where: { id: personId, userId: user.id },
+        where: { id: personId, workspaceId: user.workspace.id },
       });
       if (!existing) return sendNotFound(reply, request.id);
       try {
@@ -242,7 +246,7 @@ export function registerWatchlistCatalogRoutes(
         .parse(request.body ?? {});
 
       const comboMembership = await prisma.comboPersonMember.findFirst({
-        where: { userId: user.id, personId },
+        where: { workspaceId: user.workspace.id, personId },
         select: { comboId: true },
       });
       if (comboMembership)
@@ -259,11 +263,11 @@ export function registerWatchlistCatalogRoutes(
           async (transaction) => {
             await transaction.$queryRaw`
               SELECT "id" FROM "WatchlistPerson"
-              WHERE "id" = ${personId}::uuid AND "userId" = ${user.id}::uuid
+              WHERE "id" = ${personId}::uuid AND "workspaceId" = ${user.workspace.id}::uuid
               FOR UPDATE
             `;
             const person = await transaction.watchlistPerson.findFirst({
-              where: { id: personId, userId: user.id },
+              where: { id: personId, workspaceId: user.workspace.id },
               include: { wallets: { select: { id: true } } },
             });
             if (!person) return false;
@@ -272,12 +276,12 @@ export function registerWatchlistCatalogRoutes(
             ))
               await transaction.$queryRaw`
                 SELECT "id" FROM "WatchlistWallet"
-                WHERE "id" = ${wallet.id}::uuid AND "userId" = ${user.id}::uuid
+                WHERE "id" = ${wallet.id}::uuid AND "workspaceId" = ${user.workspace.id}::uuid
                 FOR UPDATE
               `;
             const selectedInCombo =
               await transaction.comboPersonMember.findFirst({
-                where: { userId: user.id, personId },
+                where: { workspaceId: user.workspace.id, personId },
                 select: { comboId: true },
               });
             if (selectedInCombo) throw new Error('PERSON_IN_COMBO');
@@ -350,6 +354,7 @@ export function registerWatchlistCatalogRoutes(
       const wallet = await prisma.watchlistWallet.create({
         data: {
           userId: user.id,
+          workspaceId: user.workspace.id,
           network: input.network,
           address: input.address.trim(),
           normalizedAddress,
@@ -388,13 +393,13 @@ export function registerWatchlistCatalogRoutes(
         )
         .parse(request.body);
       const wallet = await prisma.watchlistWallet.findFirst({
-        where: { id: walletId, userId: user.id },
+        where: { id: walletId, workspaceId: user.workspace.id },
       });
       if (!wallet) return sendNotFound(reply, request.id);
 
       if (input.personId) {
         const person = await prisma.watchlistPerson.findFirst({
-          where: { id: input.personId, userId: user.id },
+          where: { id: input.personId, workspaceId: user.workspace.id },
           select: { id: true },
         });
         if (!person) return sendNotFound(reply, request.id);
@@ -403,27 +408,27 @@ export function registerWatchlistCatalogRoutes(
             async (transaction) => {
               await transaction.$queryRaw`
                 SELECT "id" FROM "WatchlistPerson"
-                WHERE "id" = ${person.id}::uuid AND "userId" = ${user.id}::uuid
+                WHERE "id" = ${person.id}::uuid AND "workspaceId" = ${user.workspace.id}::uuid
                 FOR UPDATE
               `;
               await transaction.$queryRaw`
                 SELECT "id" FROM "WatchlistWallet"
-                WHERE "id" = ${wallet.id}::uuid AND "userId" = ${user.id}::uuid
+                WHERE "id" = ${wallet.id}::uuid AND "workspaceId" = ${user.workspace.id}::uuid
                 FOR UPDATE
               `;
               const currentWallet = await transaction.watchlistWallet.findFirst({
-                where: { id: wallet.id, userId: user.id },
+                where: { id: wallet.id, workspaceId: user.workspace.id },
                 select: { id: true },
               });
               const currentPerson = await transaction.watchlistPerson.findFirst({
-                where: { id: person.id, userId: user.id },
+                where: { id: person.id, workspaceId: user.workspace.id },
                 select: { id: true },
               });
               if (!currentWallet || !currentPerson)
                 return { kind: 'not-found' as const };
               const overlap = await transaction.comboPersonMember.findFirst({
                 where: {
-                  userId: user.id,
+                  workspaceId: user.workspace.id,
                   personId: person.id,
                   combo: { wallets: { some: { walletId: wallet.id } } },
                 },
@@ -435,7 +440,7 @@ export function registerWatchlistCatalogRoutes(
                 data: { personId: person.id, label: null },
               });
               await transaction.comboWatchlist.updateMany({
-                where: { userId: user.id, people: { some: { personId: person.id } } },
+                where: { workspaceId: user.workspace.id, people: { some: { personId: person.id } } },
                 data: {
                   evaluationStatus: 'indeterminate',
                   evaluationError: 'HOLDER_MEMBERSHIP_CHANGED',
@@ -516,17 +521,17 @@ export function registerWatchlistCatalogRoutes(
         async (transaction) => {
           await transaction.$queryRaw`
             SELECT "id" FROM "WatchlistWallet"
-            WHERE "id" = ${walletId}::uuid AND "userId" = ${user.id}::uuid
+            WHERE "id" = ${walletId}::uuid AND "workspaceId" = ${user.workspace.id}::uuid
             FOR UPDATE
           `;
           const wallet = await transaction.watchlistWallet.findFirst({
-            where: { id: walletId, userId: user.id },
+            where: { id: walletId, workspaceId: user.workspace.id },
             select: { id: true, personId: true },
           });
           if (!wallet) return { kind: 'not-found' as const };
           const comboMembership = await transaction.comboWalletMember.findFirst(
             {
-              where: { userId: user.id, walletId },
+              where: { workspaceId: user.workspace.id, walletId },
               select: { comboId: true },
             },
           );
@@ -545,7 +550,7 @@ export function registerWatchlistCatalogRoutes(
           },
         });
       if (deleted.personId)
-        await invalidatePersonCombos(prisma, user.id, deleted.personId);
+        await invalidatePersonCombos(prisma, user.workspace.id, deleted.personId);
       return reply.status(204).send();
     },
   );
@@ -572,6 +577,7 @@ export function registerWatchlistCatalogRoutes(
       const coin = await prisma.watchedCoin.create({
         data: {
           userId: user.id,
+          workspaceId: user.workspace.id,
           network: input.network,
           address: input.address.trim(),
           normalizedAddress,
@@ -602,13 +608,13 @@ export function registerWatchlistCatalogRoutes(
         .strict()
         .parse(request.body);
       const result = await prisma.watchedCoin.updateMany({
-        where: { id: coinId, userId: user.id },
+        where: { id: coinId, workspaceId: user.workspace.id },
         data: { alias: input.alias?.trim() || null },
       });
       if (!result.count) return sendNotFound(reply, request.id);
       return {
         data: await prisma.watchedCoin.findFirst({
-          where: { id: coinId, userId: user.id },
+          where: { id: coinId, workspaceId: user.workspace.id },
         }),
       };
     },
@@ -621,7 +627,7 @@ export function registerWatchlistCatalogRoutes(
       if (!user) return;
       const coinId = personIdSchema.parse(request.params.coinId);
       const coin = await prisma.watchedCoin.findFirst({
-        where: { id: coinId, userId: user.id },
+        where: { id: coinId, workspaceId: user.workspace.id },
       });
       if (!coin) return sendNotFound(reply, request.id);
       const metadata = await metadataResolver.resolve(
@@ -646,12 +652,12 @@ export function registerWatchlistCatalogRoutes(
       const deleted = await prisma.$transaction(
         async (transaction) => {
           const coin = await transaction.watchedCoin.findFirst({
-            where: { id: coinId, userId: user.id },
+            where: { id: coinId, workspaceId: user.workspace.id },
             select: { id: true },
           });
           if (!coin) return 'not-found' as const;
           const comboMembership = await transaction.comboCoinMember.findFirst({
-            where: { userId: user.id, coinId },
+            where: { workspaceId: user.workspace.id, coinId },
             select: { comboId: true },
           });
           if (comboMembership) return 'in-use' as const;
@@ -683,7 +689,7 @@ export function registerWatchlistCatalogRoutes(
         .object({ network: watchlistNetworkSchema, label: displayNameSchema })
         .parse(request.body);
       const legacy = await prisma.watchlistEntry.findFirst({
-        where: { id: entryId, userId: user.id, kind: 'wallet' },
+        where: { id: entryId, workspaceId: user.workspace.id, kind: 'wallet' },
       });
       if (!legacy) return sendNotFound(reply, request.id);
       const normalizedAddress = normalizeWatchlistAddress(
@@ -695,6 +701,7 @@ export function registerWatchlistCatalogRoutes(
           const created = await transaction.watchlistWallet.create({
             data: {
               userId: user.id,
+              workspaceId: user.workspace.id,
               network: input.network,
               address: legacy.subject,
               normalizedAddress,

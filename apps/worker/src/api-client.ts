@@ -4,7 +4,7 @@ const chainMonitoringResourcesSchema = z.object({
   data: z.object({
     wallets: z.array(
       z.object({
-        userId: z.string().uuid(),
+        workspaceId: z.string().uuid(),
         network: z.enum(['solana', 'robinhood']),
         address: z.string(),
         normalizedAddress: z.string(),
@@ -12,7 +12,7 @@ const chainMonitoringResourcesSchema = z.object({
     ),
     coins: z.array(
       z.object({
-        userId: z.string().uuid(),
+        workspaceId: z.string().uuid(),
         network: z.enum(['solana', 'robinhood']),
         address: z.string(),
         normalizedAddress: z.string(),

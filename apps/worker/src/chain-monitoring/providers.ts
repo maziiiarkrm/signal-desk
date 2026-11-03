@@ -161,13 +161,15 @@ function rpcUrlFor(network: ChainMonitoringNetwork) {
     const key = process.env.HELIUS_API_KEY;
     return key
       ? `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(key)}`
-      : null;
+      : 'https://api.mainnet-beta.solana.com';
   }
   if (process.env.ROBINHOOD_RPC_URL?.trim())
     return process.env.ROBINHOOD_RPC_URL.trim();
-  return process.env.NODE_ENV === 'production'
-    ? null
-    : 'https://rpc.mainnet.chain.robinhood.com';
+  return 'https://rpc.mainnet.chain.robinhood.com';
+}
+
+export function isHoldingsRpcConfigured(network: ChainMonitoringNetwork) {
+  return Boolean(rpcUrlFor(network));
 }
 
 async function jsonRpc(
@@ -385,8 +387,9 @@ export class ChainMonitoringProviders {
     const observation = initialObservation('helius', 'solana', wallet);
     const apiKey = process.env.HELIUS_API_KEY;
     const rpcUrl = rpcUrlFor('solana');
-    if (!apiKey || !rpcUrl) {
-      observation.errorCode = 'HELIUS_UNCONFIGURED';
+    if (!rpcUrl) {
+      observation.capabilities.holdings = 'unconfigured';
+      observation.errorCode = 'SOLANA_RPC_UNCONFIGURED';
       return observation;
     }
 
@@ -432,6 +435,12 @@ export class ChainMonitoringProviders {
       );
       observation.holdings = parsed.holdings;
       if (parsed.invalidAccount) observation.capabilities.holdings = 'partial';
+    }
+
+    if (!apiKey) {
+      observation.capabilities.trades = 'unconfigured';
+      observation.errorCode ??= 'HELIUS_UNCONFIGURED';
+      return observation;
     }
 
     try {

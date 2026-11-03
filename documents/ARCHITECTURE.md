@@ -595,13 +595,18 @@ The PnL engine rejects snapshots older than its configured threshold (default 24
 | source      | e.g. `fomo-holding`, `bitquery` |
 | capturedAt  |                                 |
 
+### Workspace and private watchlists
+
+Each User owns exactly one Workspace. Workspace membership is intentionally not shown in the UI yet. A Workspace owns notification email/verification, Telegram linking, alert preferences/history/outbox, legacy watchlist entries, the chain-aware catalog, and saved combo alerts. Existing records are backfilled to the owner’s Workspace by migration. Public `TraderProfile`, `Wallet`, `Trade`, price, and chain-observation data remain shared provider data rather than being duplicated per Workspace.
+
 ### WatchlistEntry
-Private to the owning User. Supports both trader handles and wallet addresses.
+Private to the owning Workspace. Supports both trader handles and wallet addresses.
 
 | Field   | Notes                                               |
 |---------|-----------------------------------------------------|
 | id      |                                                     |
-| userId  | FK → User (owner)                                   |
+| userId  | Account owner/audit owner                            |
+| workspaceId | FK → Workspace (private owner)                  |
 | kind    | `fomo`, `wallet`, etc.                              |
 | subject | Handle or address being watched                     |
 | notes   | User-supplied free text                             |
@@ -609,22 +614,22 @@ Private to the owning User. Supports both trader handles and wallet addresses.
 
 ### WatchlistPerson, WatchlistWallet, and WatchedCoin
 
-The chain-aware catalog is private to the owning user and separate from provider-resolved `TraderProfile`/`Wallet` identity records.
+The chain-aware catalog is private to its Workspace and separate from provider-resolved `TraderProfile`/`Wallet` identity records.
 
 | Entity | Important fields / invariants |
 |--------|-------------------------------|
-| `WatchlistPerson` | `userId`, display name, normalized name; a private grouping, not verified identity |
-| `WatchlistWallet` | `userId`, network (`solana` or `robinhood`), address, normalized address, optional `personId`, standalone label; unique per owner/network/address |
-| `WatchedCoin` | `userId`, network, contract/mint address, optional private alias, provider name/symbol/source/status/fetched timestamp; unique per owner/network/address |
+| `WatchlistPerson` | `workspaceId`, account owner, display name, normalized name; a private grouping, not verified identity |
+| `WatchlistWallet` | `workspaceId`, network (`solana` or `robinhood`), address, normalized address, optional `personId`, standalone label; unique per owner/network/address |
+| `WatchedCoin` | `workspaceId`, network, contract/mint address, optional private alias, provider name/symbol/source/status/fetched timestamp; unique per owner/network/address |
 
 A standalone wallet must have a label. An assigned wallet has no wallet-specific label and inherits the person's display name. Deleting a person requires a new label for every attached wallet, in one transaction. Legacy flat wallet rows are converted only after the user selects a network and supplies a label.
 
 ### AlertPreference
-Per-user per-watchlist-entry alert configuration.
+Per-workspace alert configuration for shared provider events.
 
 | Field       | Notes                                               |
 |-------------|-----------------------------------------------------|
-| userId      |                                                     |
+| workspaceId | FK → Workspace                                      |
 | watchlistId | FK → WatchlistEntry                                 |
 | minUsdValue | Minimum USD trade size to trigger (nullable)        |
 | buys        | Boolean toggle for buy events                       |
@@ -1104,12 +1109,12 @@ See `.env.example` for the full list.
 | `PUMPPORTAL_STREAM_ENABLED`| Optional                      |                                    |
 | `FOMO_STREAM_HANDLE`       | Optional                      | Override auto-detected handle      |
 | `PUMPPORTAL_API_KEY`       | Required for PumpPortal stream|                                    |
-| `HELIUS_API_KEY`           | If chain monitoring enabled   | Solana parsed events and RPC |
-| `SOLANA_RPC_URL`           | Optional                      | Overrides Helius RPC for account reads |
-| `ROBINHOOD_RPC_URL`        | Required in production for Robinhood monitoring | EVM RPC; chain ID 4663 |
-| `BITQUERY_API_TOKEN`       | Required for Robinhood swaps  | Also enables existing Bitquery integration |
-| `CHAIN_MONITORING_ENABLED` | Optional (`true`/`false`)     | Default false; target interval five minutes |
-| `CHAIN_MONITORING_INTERVAL_MS` | Optional                  | Default 300000; 60000 ms minimum |
+| `HELIUS_API_KEY`           | Optional                      | Solana parsed transaction history; balances use public RPC by default |
+| `SOLANA_RPC_URL`           | Optional                      | Overrides the public Solana RPC for balance reads |
+| `ROBINHOOD_RPC_URL`        | Optional                      | Overrides public Robinhood Chain RPC for balance reads; chain ID 4663 |
+| `BITQUERY_API_TOKEN`       | Optional                      | Robinhood Chain transaction history; not required for balance alerts |
+| `CHAIN_MONITORING_ENABLED` | Optional (`true`/`false`)     | Default false; target interval one minute |
+| `CHAIN_MONITORING_INTERVAL_MS` | Optional                  | Default 60000; 60000 ms minimum |
 | `API_BASE_URL`             | Optional (default localhost)  |                                    |
 | `WORKER_PORT`              | Optional (default 4001)       |                                    |
 

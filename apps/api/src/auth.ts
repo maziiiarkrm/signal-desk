@@ -1,7 +1,7 @@
 import argon2 from 'argon2';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { Prisma, type PrismaClient, type User } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import { z } from 'zod';
 import { isEmailSenderConfigured } from './delivery/email-config.js';
 import { enqueueDelivery } from './delivery/outbox.js';
@@ -40,17 +40,22 @@ export function registerAuthRoutes(
     if (limitAuthAttempt(request, reply)) return;
     const { email, password } = credentialsSchema.parse(request.body);
     const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
-    let user: User;
+    const workspaceId = randomUUID();
+    let user: Prisma.UserGetPayload<{ include: { workspace: true } }>;
     try {
       user = await prisma.$transaction(async (transaction) => {
         const created = await transaction.user.create({
           data: {
             email,
             passwordHash,
-            alertPreferences: { create: {} },
+            workspace: {
+              create: { id: workspaceId, name: 'My workspace', notificationEmail: email },
+            },
+            alertPreferences: { create: { workspaceId } },
           },
+          include: { workspace: true },
         });
-        await createEmailVerificationDelivery(transaction, created.id, email);
+        await createEmailVerificationDelivery(transaction, created.id, workspaceId, email);
         return created;
       });
     } catch (error) {
@@ -75,7 +80,7 @@ export function registerAuthRoutes(
     app.post('/api/v1/auth/login', async (request, reply) => {
     if (limitAuthAttempt(request, reply)) return;
     const { email, password } = credentialsSchema.parse(request.body);
-    const user = await prisma.user.findUnique({ where: { email } });
+    const user = await prisma.user.findUnique({ where: { email }, include: { workspace: true } });
     let passwordMatches = false;
     if (user) {
       try {
@@ -215,6 +220,7 @@ export function registerAuthRoutes(
       const passwordHash = await argon2.hash(randomBytes(32).toString('base64url'), {
         type: argon2.argon2id,
       });
+      const workspaceId = randomUUID();
       const identity = await prisma.xOAuthAccount.upsert({
         where: { xUserId: user.id },
         update: { username: user.username, displayName: user.name },
@@ -226,7 +232,8 @@ export function registerAuthRoutes(
             create: {
               email: `x-${user.id}@accounts.signaldesk.invalid`,
               passwordHash,
-              alertPreferences: { create: {} },
+              workspace: { create: { id: workspaceId, name: 'My workspace' } },
+              alertPreferences: { create: { workspaceId } },
             },
           },
         },
@@ -276,11 +283,21 @@ export function registerAuthRoutes(
     if (!user) return;
     const { code } = emailVerificationSchema.parse(request.body);
     const now = new Date();
+    const workspaceId = user.workspace.id;
+    const notificationEmail = user.workspace.notificationEmail;
+    if (!notificationEmail)
+      return reply.status(400).send({
+        error: {
+          code: 'EMAIL_NOT_CONFIGURED',
+          message: 'Add a notification email address before verifying it.',
+          requestId: request.id,
+        },
+      });
     const outcome = await prisma.$transaction(async (transaction) => {
       const challenge = await transaction.emailVerificationChallenge.findFirst({
         where: {
-          userId: user.id,
-          email: user.email,
+          workspaceId,
+          email: notificationEmail,
           consumedAt: null,
           expiresAt: { gt: now },
         },
@@ -309,8 +326,8 @@ export function registerAuthRoutes(
       const consumed = await transaction.emailVerificationChallenge.updateMany({
         where: {
           id: challenge.id,
-          userId: user.id,
-          email: user.email,
+          workspaceId,
+          email: notificationEmail,
           consumedAt: null,
           expiresAt: { gt: now },
           attemptCount: { lt: EMAIL_CODE_MAX_ATTEMPTS },
@@ -318,13 +335,17 @@ export function registerAuthRoutes(
         data: { consumedAt: now },
       });
       if (!consumed.count) return 'invalid' as const;
+      await transaction.workspace.update({
+        where: { id: workspaceId },
+        data: { notificationEmailVerifiedAt: now },
+      });
       await transaction.user.update({
         where: { id: user.id },
         data: { emailVerifiedAt: now },
       });
       await transaction.deliveryOutbox.updateMany({
         where: {
-          userId: user.id,
+          workspaceId,
           channel: 'email',
           status: 'blocked',
           lastErrorCode: 'UNVERIFIED_EMAIL',
@@ -355,7 +376,9 @@ export function registerAuthRoutes(
   app.post('/api/v1/auth/email/verification', async (request, reply) => {
     const user = await requireUser(request, reply, prisma, true);
     if (!user) return;
-    if (user.email.endsWith('@accounts.signaldesk.invalid'))
+    const workspaceId = user.workspace.id;
+    const notificationEmail = user.workspace.notificationEmail;
+    if (!notificationEmail)
       return reply.status(400).send({
         error: {
           code: 'EMAIL_NOT_CONFIGURED',
@@ -371,7 +394,7 @@ export function registerAuthRoutes(
           requestId: request.id,
         },
       });
-    if (user.emailVerifiedAt)
+    if (user.workspace.notificationEmailVerifiedAt)
       return reply.status(409).send({
         error: {
           code: 'EMAIL_ALREADY_VERIFIED',
@@ -381,7 +404,7 @@ export function registerAuthRoutes(
       });
     const recentChallenge = await prisma.emailVerificationChallenge.findFirst({
       where: {
-        userId: user.id,
+        workspaceId,
         consumedAt: null,
         attemptCount: { lt: EMAIL_CODE_MAX_ATTEMPTS },
         createdAt: { gt: new Date(Date.now() - 60_000) },
@@ -397,9 +420,9 @@ export function registerAuthRoutes(
         },
       });
     await prisma.$transaction((transaction) =>
-      createEmailVerificationDelivery(transaction, user.id, user.email),
+      createEmailVerificationDelivery(transaction, user.id, workspaceId, notificationEmail),
     );
-    return reply.status(202).send({ data: { email: user.email, status: 'verification_code_sent' } });
+    return reply.status(202).send({ data: { email: notificationEmail, status: 'verification_code_sent' } });
   });
 
   app.delete('/api/v1/auth/email', async (request, reply) => {
@@ -415,28 +438,33 @@ export function registerAuthRoutes(
       });
 
     const syntheticEmail = `x-${user.xOAuthAccount.xUserId}@accounts.signaldesk.invalid`;
+    const workspaceId = user.workspace.id;
     await prisma.$transaction(async (transaction) => {
-      await supersedeEmailVerificationChallenges(transaction, user.id);
+      await supersedeEmailVerificationChallenges(transaction, user.id, workspaceId);
       await transaction.user.update({
         where: { id: user.id },
         data: { email: syntheticEmail, emailVerifiedAt: null },
       });
+      await transaction.workspace.update({
+        where: { id: workspaceId },
+        data: { notificationEmail: null, notificationEmailVerifiedAt: null },
+      });
       await Promise.all([
         transaction.personDeliveryPreference.updateMany({
-          where: { userId: user.id },
+          where: { workspaceId },
           data: { emailEnabled: false },
         }),
         transaction.walletDeliveryPreference.updateMany({
-          where: { userId: user.id },
+          where: { workspaceId },
           data: { emailEnabled: false },
         }),
         transaction.comboWatchlist.updateMany({
-          where: { userId: user.id },
+          where: { workspaceId },
           data: { emailEnabled: false },
         }),
         transaction.deliveryOutbox.updateMany({
           where: {
-            userId: user.id,
+            workspaceId,
             channel: 'email',
             sourceType: { not: 'email_verification' },
             status: { in: ['pending', 'processing'] },
@@ -456,15 +484,17 @@ export function registerAuthRoutes(
     const user = await requireUser(request, reply, prisma, true);
     if (!user) return;
     const input = z.object({ email: credentialsSchema.shape.email }).strict().parse(request.body);
-    const emailUnchanged = input.email === user.email;
-    if (emailUnchanged && user.emailVerifiedAt)
-      return { data: { email: user.email, emailVerified: true, status: 'unchanged' } };
+    const workspaceId = user.workspace.id;
+    const currentEmail = user.workspace.notificationEmail;
+    const emailUnchanged = input.email === currentEmail;
+    if (emailUnchanged && user.workspace.notificationEmailVerifiedAt)
+      return { data: { email: currentEmail, emailVerified: true, status: 'unchanged' } };
     const codeSending = isEmailSenderConfigured();
     if (emailUnchanged && !codeSending) {
       const pendingChallenge = await prisma.emailVerificationChallenge.findFirst({
         where: {
-          userId: user.id,
-          email: user.email,
+          workspaceId,
+          email: currentEmail,
           consumedAt: null,
           attemptCount: { lt: EMAIL_CODE_MAX_ATTEMPTS },
           expiresAt: { gt: new Date() },
@@ -473,7 +503,7 @@ export function registerAuthRoutes(
       });
       return reply.status(200).send({
         data: {
-          email: user.email,
+          email: currentEmail,
           emailVerified: false,
           status: pendingChallenge ? 'verification_code_pending' : 'email_saved',
           verificationPending: Boolean(pendingChallenge),
@@ -482,7 +512,7 @@ export function registerAuthRoutes(
     }
     const recentChallenge = await prisma.emailVerificationChallenge.findFirst({
       where: {
-        userId: user.id,
+        workspaceId,
         consumedAt: null,
         attemptCount: { lt: EMAIL_CODE_MAX_ATTEMPTS },
         createdAt: { gt: new Date(Date.now() - 60_000) },
@@ -492,7 +522,7 @@ export function registerAuthRoutes(
     if (recentChallenge && emailUnchanged)
       return reply.status(200).send({
         data: {
-          email: user.email,
+          email: currentEmail,
           emailVerified: false,
           status: 'verification_code_pending',
           verificationPending: true,
@@ -508,15 +538,20 @@ export function registerAuthRoutes(
       });
     try {
       await prisma.$transaction(async (transaction) => {
-        if (!emailUnchanged)
+        if (!emailUnchanged) {
+          await transaction.workspace.update({
+            where: { id: workspaceId },
+            data: { notificationEmail: input.email, notificationEmailVerifiedAt: null },
+          });
           await transaction.user.update({
             where: { id: user.id },
             data: { email: input.email, emailVerifiedAt: null },
           });
+        }
         if (codeSending)
-          await createEmailVerificationDelivery(transaction, user.id, input.email);
+          await createEmailVerificationDelivery(transaction, user.id, workspaceId, input.email);
         else if (!emailUnchanged)
-          await supersedeEmailVerificationChallenges(transaction, user.id);
+          await supersedeEmailVerificationChallenges(transaction, user.id, workspaceId);
       });
     } catch (error) {
       if (isPrismaUniqueError(error))
@@ -555,7 +590,10 @@ export async function requireUser(
     csrfFailure(reply, request);
     return null;
   }
-  return session.user;
+  const workspace = session.user.workspace;
+  if (!workspace)
+    throw new Error('Authenticated user is missing its workspace.');
+  return { ...session.user, workspace };
 }
 
 async function createSession(prisma: PrismaClient, userId: string) {
@@ -577,7 +615,7 @@ async function getSession(request: FastifyRequest, prisma: PrismaClient) {
   if (!token || token.length > 128) return null;
   const session = await prisma.userSession.findUnique({
     where: { tokenHash: hashToken(token) },
-    include: { user: { include: { xOAuthAccount: true } } },
+    include: { user: { include: { xOAuthAccount: true, workspace: true } } },
   });
   if (!session || session.expiresAt <= new Date()) {
     if (session) void prisma.userSession.delete({ where: { id: session.id } });
@@ -670,12 +708,13 @@ function publicUser(user: {
   emailVerifiedAt?: Date | null;
   createdAt: Date;
   xOAuthAccount?: { username: string; displayName: string | null } | null;
+  workspace?: { notificationEmail: string | null; notificationEmailVerifiedAt: Date | null } | null;
 }) {
   const xOAuthAccount = user.xOAuthAccount ?? null;
   return {
     id: user.id,
-    email: xOAuthAccount ? null : user.email,
-    emailVerified: Boolean(user.emailVerifiedAt),
+    email: user.workspace?.notificationEmail ?? (xOAuthAccount ? null : user.email),
+    emailVerified: Boolean(user.workspace?.notificationEmailVerifiedAt ?? user.emailVerifiedAt),
     authProvider: xOAuthAccount ? 'x' : 'email',
     xUsername: xOAuthAccount?.username ?? null,
     displayName: xOAuthAccount?.displayName ?? null,
@@ -746,9 +785,10 @@ function redirectToXAuthResult(reply: FastifyReply, result: string) {
 async function createEmailVerificationDelivery(
   transaction: Prisma.TransactionClient,
   userId: string,
+  workspaceId: string,
   email: string,
 ) {
-  await supersedeEmailVerificationChallenges(transaction, userId);
+  await supersedeEmailVerificationChallenges(transaction, userId, workspaceId);
   const now = new Date();
   const challengeId = randomUUID();
   const code = randomInt(0, 100_000_000).toString().padStart(8, '0');
@@ -756,6 +796,7 @@ async function createEmailVerificationDelivery(
     data: {
       id: challengeId,
       userId,
+      workspaceId,
       email,
       tokenHash: hashEmailVerificationCode(challengeId, code),
       expiresAt: new Date(now.getTime() + EMAIL_CODE_TTL_MS),
@@ -763,6 +804,7 @@ async function createEmailVerificationDelivery(
   });
   await enqueueDelivery(transaction, {
     userId,
+    workspaceId,
     channel: 'email',
     sourceType: 'email_verification',
     sourceId: challenge.id,
@@ -779,15 +821,16 @@ async function createEmailVerificationDelivery(
 async function supersedeEmailVerificationChallenges(
   transaction: Prisma.TransactionClient,
   userId: string,
+  workspaceId: string,
 ) {
   const previousChallenges = await transaction.emailVerificationChallenge.findMany({
-    where: { userId, consumedAt: null },
+    where: { workspaceId, consumedAt: null },
     select: { id: true },
   });
   if (!previousChallenges.length) return;
   await transaction.deliveryOutbox.updateMany({
     where: {
-      userId,
+      workspaceId,
       sourceType: 'email_verification',
       sourceId: { in: previousChallenges.map((challenge) => challenge.id) },
       status: { in: ['pending', 'processing', 'blocked'] },

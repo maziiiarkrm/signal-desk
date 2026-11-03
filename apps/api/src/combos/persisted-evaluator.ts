@@ -22,6 +22,7 @@ export interface ComboObservationInput {
   network: ComboNetwork;
   normalizedWalletAddress: string;
   observedAt: Date;
+  cycleId?: string;
   trades: ObservedComboTrade[];
 }
 
@@ -46,7 +47,7 @@ export async function evaluateCombosForObservation(
       network: input.network,
       normalizedAddress: input.normalizedWalletAddress,
     },
-    select: { id: true, userId: true, personId: true },
+    select: { id: true, userId: true, workspaceId: true, personId: true },
   });
   let evaluated = 0;
 
@@ -58,7 +59,7 @@ export async function evaluateCombosForObservation(
         : []),
     ];
     const combosToLock = await transaction.comboWatchlist.findMany({
-      where: { userId: watchedWallet.userId, OR: ownerFilters },
+      where: { workspaceId: watchedWallet.workspaceId, OR: ownerFilters },
       select: { id: true },
     });
     for (const combo of combosToLock.sort((left, right) =>
@@ -72,7 +73,7 @@ export async function evaluateCombosForObservation(
     const combos = combosToLock.length
       ? await transaction.comboWatchlist.findMany({
           where: {
-            userId: watchedWallet.userId,
+            workspaceId: watchedWallet.workspaceId,
             id: { in: combosToLock.map((combo) => combo.id) },
           },
           include: {
@@ -85,6 +86,7 @@ export async function evaluateCombosForObservation(
                         id: true,
                         network: true,
                         normalizedAddress: true,
+                        address: true,
                       },
                     },
                   },
@@ -94,14 +96,27 @@ export async function evaluateCombosForObservation(
             wallets: {
               include: {
                 wallet: {
-                  select: { id: true, network: true, normalizedAddress: true },
+                  select: {
+                    id: true,
+                    network: true,
+                    normalizedAddress: true,
+                    address: true,
+                    label: true,
+                  },
                 },
               },
             },
             coins: {
               include: {
                 coin: {
-                  select: { id: true, network: true, normalizedAddress: true },
+                  select: {
+                    id: true,
+                    network: true,
+                    normalizedAddress: true,
+                    alias: true,
+                    metadataName: true,
+                    metadataSymbol: true,
+                  },
                 },
               },
             },
@@ -129,17 +144,22 @@ export async function evaluateCombosForObservation(
         id: coin.id,
         network: coin.network,
       }));
-      const holderByWallet = new Map<string, { id: string; kind: string }>();
+      const holderByWallet = new Map<
+        string,
+        { id: string; kind: 'person' | 'wallet'; name: string }
+      >();
       for (const holder of combo.people)
         for (const wallet of holder.person.wallets)
           holderByWallet.set(wallet.id, {
             id: holder.person.id,
             kind: 'person',
+            name: holder.person.name,
           });
       for (const holder of combo.wallets)
         holderByWallet.set(holder.wallet.id, {
           id: holder.wallet.id,
           kind: 'wallet',
+          name: holder.wallet.label || 'Standalone wallet',
         });
       const comboCoinByAddress = new Map(
         combo.coins.map(({ coin }) => [
@@ -185,13 +205,19 @@ export async function evaluateCombosForObservation(
           data: newSourceTrades.map((trade) => ({
             comboId: combo.id,
             userId: combo.userId,
+            workspaceId: combo.workspaceId,
             sourceKey: trade.sourceKey,
           })),
           skipDuplicates: true,
         });
       const allWallets = new Map<
         string,
-        { id: string; network: ComboNetwork; normalizedAddress: string }
+        {
+          id: string;
+          network: ComboNetwork;
+          normalizedAddress: string;
+          address: string;
+        }
       >();
       for (const holder of combo.people)
         for (const wallet of holder.person.wallets)
@@ -199,12 +225,14 @@ export async function evaluateCombosForObservation(
             id: wallet.id,
             network: wallet.network,
             normalizedAddress: wallet.normalizedAddress,
+            address: wallet.address,
           });
       for (const holder of combo.wallets)
         allWallets.set(holder.wallet.id, {
           id: holder.wallet.id,
           network: holder.wallet.network,
           normalizedAddress: holder.wallet.normalizedAddress,
+          address: holder.wallet.address,
         });
 
       const syncStates = allWallets.size
@@ -318,6 +346,39 @@ export async function evaluateCombosForObservation(
         observations,
         now: input.observedAt,
       });
+      const matchedCoins = result.matchCounts.flatMap((match) => {
+        if (match.matchedHolders === 0) return [];
+        const coin = combo.coins.find(({ coin }) => coin.id === match.coinId)?.coin;
+        if (!coin) return [];
+        const holdingWallets = [...allWallets.values()].flatMap((wallet) => {
+          if (wallet.network !== coin.network) return [];
+          const snapshot = latestSnapshot.get(
+            `${wallet.id}:${coin.normalizedAddress}`,
+          );
+          const holder = holderByWallet.get(wallet.id);
+          if (!snapshot?.quantity.greaterThan(0) || !holder) return [];
+          return [
+            {
+              holderId: holder.id,
+              holderKind: holder.kind,
+              holderName: holder.name,
+              walletAddress: wallet.address,
+              quantity: snapshot.quantity.toString(),
+            },
+          ];
+        });
+        return [
+          {
+            coinId: coin.id,
+            coinName: coin.alias || coin.metadataName || null,
+            coinSymbol: coin.metadataSymbol,
+            network: coin.network,
+            tokenAddress: coin.normalizedAddress,
+            qualifies: match.qualifies,
+            holders: holdingWallets,
+          },
+        ];
+      });
       evaluated += 1;
 
       if (result.status === 'indeterminate') {
@@ -341,6 +402,13 @@ export async function evaluateCombosForObservation(
           : combo.isActive && !qualifies
             ? 'deactivated'
             : null;
+      const startsQualification =
+        transitionType === 'qualified' || transitionType === 'reactivated';
+      let notificationCount = qualifies
+        ? startsQualification
+          ? 1
+          : combo.notificationCount
+        : 0;
       const observationKey = `observation:${stableKey(
         `${input.network}:${input.normalizedWalletAddress}:${input.observedAt.toISOString()}`,
       )}`;
@@ -349,14 +417,21 @@ export async function evaluateCombosForObservation(
         events.push({
           comboId: combo.id,
           userId: combo.userId,
+          workspaceId: combo.workspaceId,
           type: transitionType,
-          sourceKey: `${observationKey}:${transitionType}`,
+          sourceKey: input.cycleId && startsQualification
+            ? `cycle:${input.cycleId}:${transitionType}`
+            : `${observationKey}:${transitionType}`,
           occurredAt: input.observedAt,
           payload: toJson({
             matchedCoinCount: result.matchedCoinCount,
             coinThreshold: combo.coinThresholdMode,
             coinThresholdK: combo.coinThresholdK,
             matchCounts: result.matchCounts,
+            matchedCoins,
+            notificationCount: startsQualification ? 1 : notificationCount,
+            notificationFrequency: combo.notificationFrequency,
+            notificationLimit: combo.notificationLimit,
             walletAddress: input.normalizedWalletAddress,
             trades: sourceTrades.map((trade) => ({
               holderId: trade.holderId,
@@ -370,11 +445,60 @@ export async function evaluateCombosForObservation(
         });
       }
 
+      if (
+        qualifies &&
+        !transitionType &&
+        combo.isActive &&
+        input.cycleId &&
+        combo.notificationFrequency !== 'once'
+      ) {
+        const cycleNotice = await transaction.comboEvent.findFirst({
+          where: {
+            comboId: combo.id,
+            sourceKey: {
+              in: [
+                `cycle:${input.cycleId}:qualified`,
+                `cycle:${input.cycleId}:reactivated`,
+                `cycle:${input.cycleId}:qualification_reminder`,
+              ],
+            },
+          },
+          select: { id: true },
+        });
+        const underLimit =
+          combo.notificationFrequency === 'every_check' ||
+          (combo.notificationLimit !== null &&
+            notificationCount < combo.notificationLimit);
+        if (!cycleNotice && underLimit) {
+          notificationCount += 1;
+          events.push({
+            comboId: combo.id,
+            userId: combo.userId,
+            workspaceId: combo.workspaceId,
+            type: 'qualification_reminder',
+            sourceKey: `cycle:${input.cycleId}:qualification_reminder`,
+            occurredAt: input.observedAt,
+            payload: toJson({
+              matchedCoinCount: result.matchedCoinCount,
+              coinThreshold: combo.coinThresholdMode,
+              coinThresholdK: combo.coinThresholdK,
+              matchCounts: result.matchCounts,
+              matchedCoins,
+              notificationCount,
+              notificationFrequency: combo.notificationFrequency,
+              notificationLimit: combo.notificationLimit,
+              walletAddress: input.normalizedWalletAddress,
+            }),
+          });
+        }
+      }
+
       if (qualifies && !transitionType) {
         for (const trade of newSourceTrades) {
           events.push({
             comboId: combo.id,
             userId: combo.userId,
+            workspaceId: combo.workspaceId,
             type: 'activity',
             sourceKey: trade.sourceKey,
             occurredAt: trade.tradedAt,
@@ -396,6 +520,7 @@ export async function evaluateCombosForObservation(
       for (const event of events)
         await enqueueEnabledChannels(transaction, {
           userId: combo.userId,
+          workspaceId: combo.workspaceId,
           sourceType: 'combo_event',
           sourceId: combo.id,
           eventKey: `combo:${combo.id}:${event.sourceKey}`,
@@ -420,6 +545,7 @@ export async function evaluateCombosForObservation(
           evaluationStatus: 'determinate',
           evaluationError: null,
           matchedCoinCount: result.matchedCoinCount,
+          notificationCount,
           matchCounts: toJson(result.matchCounts),
           lastEvaluatedAt: input.observedAt,
           lastFreshObservationAt: result.lastFreshObservationAt,

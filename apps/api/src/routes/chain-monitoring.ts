@@ -89,6 +89,7 @@ export function registerChainMonitoringRoutes(
       prisma.watchlistWallet.findMany({
         select: {
           userId: true,
+          workspaceId: true,
           network: true,
           address: true,
           normalizedAddress: true,
@@ -98,6 +99,7 @@ export function registerChainMonitoringRoutes(
       prisma.watchedCoin.findMany({
         select: {
           userId: true,
+          workspaceId: true,
           network: true,
           address: true,
           normalizedAddress: true,
@@ -153,6 +155,7 @@ export function registerChainMonitoringRoutes(
         select: {
           id: true,
           userId: true,
+          workspaceId: true,
           network: true,
           address: true,
           normalizedAddress: true,
@@ -183,13 +186,14 @@ export function registerChainMonitoringRoutes(
       const trackedCoins = normalizedTokenAddresses.length
         ? await prisma.watchedCoin.findMany({
             where: {
-              userId: { in: trackedWallets.map((wallet) => wallet.userId) },
+              workspaceId: { in: trackedWallets.map((wallet) => wallet.workspaceId) },
               network: observation.network,
               normalizedAddress: { in: normalizedTokenAddresses },
             },
             select: {
               id: true,
               userId: true,
+              workspaceId: true,
               network: true,
               address: true,
               normalizedAddress: true,
@@ -202,7 +206,7 @@ export function registerChainMonitoringRoutes(
       const allTrackedCoins = trackedWallets.length
         ? await prisma.watchedCoin.findMany({
             where: {
-              userId: { in: trackedWallets.map((wallet) => wallet.userId) },
+              workspaceId: { in: trackedWallets.map((wallet) => wallet.workspaceId) },
               network: observation.network,
             },
             select: { normalizedAddress: true },
@@ -438,6 +442,7 @@ export function registerChainMonitoringRoutes(
               network: observation.network,
               normalizedWalletAddress,
               observedAt,
+              cycleId: observation.cycleId,
               trades: observation.trades.map((trade) => ({
                 network: observation.network,
                 tokenAddress: normalizeWatchlistAddress(
@@ -468,11 +473,11 @@ export function registerChainMonitoringRoutes(
     if (!user) return;
     const [wallets, coins] = await Promise.all([
       prisma.watchlistWallet.findMany({
-        where: { userId: user.id },
+        where: { workspaceId: user.workspace.id },
         select: { network: true, normalizedAddress: true },
       }),
       prisma.watchedCoin.findMany({
-        where: { userId: user.id },
+        where: { workspaceId: user.workspace.id },
         select: { network: true, normalizedAddress: true },
       }),
     ]);
@@ -481,15 +486,16 @@ export function registerChainMonitoringRoutes(
       {
         network: 'solana' as const,
         name: 'helius',
-        configured: Boolean(process.env.HELIUS_API_KEY),
+        // Public RPC is sufficient for balance observations; Helius only adds
+        // parsed transaction history.
+        configured: true,
       },
       {
         network: 'robinhood' as const,
         name: 'bitquery',
-        configured:
-          Boolean(process.env.BITQUERY_API_TOKEN) &&
-          (process.env.NODE_ENV !== 'production' ||
-            Boolean(process.env.ROBINHOOD_RPC_URL)),
+        // Public RPC is sufficient for selected-token balances; Bitquery adds
+        // transaction history.
+        configured: true,
       },
     ];
     const data = await Promise.all(

@@ -128,6 +128,8 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       coinIds: [coinId],
       holderThreshold: { mode: 'any' },
       coinThreshold: { mode: 'all' },
+      notificationFrequency: 'limited',
+      notificationLimit: 3,
     };
     const created = await app.inject({
       method: 'POST',
@@ -168,6 +170,7 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       quantity: string | null,
       trade?: boolean | 'buy' | 'sell',
       holdingsStatus = 'supported',
+      cycleId?: string,
     ) =>
       app!.inject({
         method: 'POST',
@@ -178,6 +181,7 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
           network: 'solana',
           walletAddress,
           observedAt: observedAt.toISOString(),
+          ...(cycleId ? { cycleId } : {}),
           cursor: `combo-${suffix}-${walletAddress.slice(-5)}-${observedAt.getTime()}`,
           capabilities: { holdings: holdingsStatus, trades: 'supported' },
           holdings:
@@ -239,10 +243,14 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       });
 
     const firstObservationAt = new Date();
+    const firstCycleId = randomUUID();
     const firstWalletObservation = await ingest(
       personWalletAddress,
       firstObservationAt,
       '1.25',
+      undefined,
+      'supported',
+      firstCycleId,
     );
     expect(firstWalletObservation.statusCode).toBe(200);
     expect(
@@ -253,6 +261,9 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       standaloneAddress,
       firstObservationAt,
       null,
+      undefined,
+      'supported',
+      firstCycleId,
     );
     expect(secondWalletObservation.statusCode).toBe(200);
     expect(
@@ -261,10 +272,30 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
     expect(
       await db.comboEvent.count({ where: { comboId, type: 'qualified' } }),
     ).toBe(1);
-    await ingest(standaloneAddress, firstObservationAt, null);
+    await ingest(standaloneAddress, firstObservationAt, null, undefined, 'supported', firstCycleId);
     expect(await db.comboEvent.count({ where: { comboId } })).toBe(1);
+    expect(
+      await db.comboWatchlist.findUnique({ where: { id: comboId }, select: { notificationCount: true } }),
+    ).toEqual({ notificationCount: 1 });
 
-    const activeTradeAt = new Date(firstObservationAt.getTime() + 2);
+    const reminderOneAt = new Date(firstObservationAt.getTime() + 1);
+    const reminderOneCycle = randomUUID();
+    await ingest(standaloneAddress, reminderOneAt, null, undefined, 'supported', reminderOneCycle);
+    expect(await db.comboEvent.count({ where: { comboId, type: 'qualification_reminder' } })).toBe(1);
+    await ingest(personWalletAddress, reminderOneAt, '1.25', undefined, 'supported', reminderOneCycle);
+    expect(await db.comboEvent.count({ where: { comboId, type: 'qualification_reminder' } })).toBe(1);
+
+    const reminderTwoAt = new Date(firstObservationAt.getTime() + 2);
+    await ingest(standaloneAddress, reminderTwoAt, null, undefined, 'supported', randomUUID());
+    expect(await db.comboEvent.count({ where: { comboId, type: 'qualification_reminder' } })).toBe(2);
+    const exhaustedAt = new Date(firstObservationAt.getTime() + 3);
+    await ingest(standaloneAddress, exhaustedAt, null, undefined, 'supported', randomUUID());
+    expect(await db.comboEvent.count({ where: { comboId, type: 'qualification_reminder' } })).toBe(2);
+    expect(
+      await db.comboWatchlist.findUnique({ where: { id: comboId }, select: { notificationCount: true } }),
+    ).toEqual({ notificationCount: 3 });
+
+    const activeTradeAt = new Date(firstObservationAt.getTime() + 4);
     const activeTrade = await ingest(
       personWalletAddress,
       activeTradeAt,
@@ -298,7 +329,7 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       await db.comboEvent.count({ where: { comboId, type: 'activity' } }),
     ).toBe(1);
 
-    const saleAt = new Date(firstObservationAt.getTime() + 4);
+    const saleAt = new Date(firstObservationAt.getTime() + 6);
     const deactivatingSale = await ingest(personWalletAddress, saleAt, null, 'sell');
     expect(deactivatingSale.statusCode).toBe(200);
     expect(
@@ -325,7 +356,7 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       }),
     ).toBe(2);
     await ingest(personWalletAddress, saleAt, null, 'sell');
-    expect(await db.comboEvent.count({ where: { comboId } })).toBe(3);
+    expect(await db.comboEvent.count({ where: { comboId } })).toBe(5);
     expect(
       await db.alert.count({ where: { userId: userA.userId, platform: 'onchain' } }),
     ).toBe(2);
@@ -335,7 +366,7 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       }),
     ).toBe(2);
 
-    const reactivationAt = new Date(firstObservationAt.getTime() + 6);
+    const reactivationAt = new Date(firstObservationAt.getTime() + 8);
     await ingest(personWalletAddress, reactivationAt, '1.25');
     expect(
       await db.comboEvent.count({ where: { comboId, type: 'reactivated' } }),
@@ -444,8 +475,8 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
     expect(
       monitoringStatus.json().data.find(
         (item: { network: string }) => item.network === 'robinhood',
-      ),
-    ).toMatchObject({ status: 'unconfigured' });
+      ).status,
+    ).not.toBe('unconfigured');
 
     const staleAt = new Date(Date.now() - 16 * 60_000);
     await db.comboWatchlist.update({

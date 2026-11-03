@@ -40,6 +40,7 @@ export const chainObservationIngestSchema = z.object({
   network: monitoringNetworkSchema,
   walletAddress: z.string().trim().min(1).max(128),
   observedAt: z.string().datetime(),
+  cycleId: z.string().uuid().optional(),
   cursor: z.string().max(2048).nullable().optional(),
   capabilities: z.object({
     holdings: chainCapabilityStatusSchema,

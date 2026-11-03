@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import type { FastifyBaseLogger } from 'fastify';
@@ -7,7 +8,11 @@ import {
   internalFetch,
   persistChainObservation,
 } from '../api-client.js';
-import { ChainMonitoringProviders, type TrackedCoin } from './providers.js';
+import {
+  ChainMonitoringProviders,
+  isHoldingsRpcConfigured,
+  type TrackedCoin,
+} from './providers.js';
 
 type Network = 'solana' | 'robinhood';
 type Provider = 'helius' | 'bitquery';
@@ -48,7 +53,7 @@ export function groupMonitoringResources(
 ): MonitoringPair[] {
   const coinsByOwnerAndNetwork = new Map<string, CoinResource[]>();
   for (const coin of resources.coins) {
-    const key = `${coin.userId}:${coin.network}`;
+    const key = `${coin.workspaceId}:${coin.network}`;
     const existing = coinsByOwnerAndNetwork.get(key) ?? [];
     existing.push(coin);
     coinsByOwnerAndNetwork.set(key, existing);
@@ -62,7 +67,7 @@ export function groupMonitoringResources(
   );
   const byWallet = new Map<string, MonitoringPair>();
   for (const wallet of resources.wallets) {
-    const key = `${wallet.userId}:${wallet.network}`;
+    const key = `${wallet.workspaceId}:${wallet.network}`;
     const ownerCoins = coinsByOwnerAndNetwork.get(key) ?? [];
     if (!ownerCoins.length) continue;
     const walletKey = `${wallet.network}:${wallet.normalizedAddress}`;
@@ -96,13 +101,8 @@ export function groupMonitoringResources(
   return [...byWallet.values()];
 }
 
-function isProviderConfigured(network: Network) {
-  if (network === 'solana') return Boolean(process.env.HELIUS_API_KEY);
-  return (
-    Boolean(process.env.BITQUERY_API_TOKEN) &&
-    (process.env.NODE_ENV !== 'production' ||
-      Boolean(process.env.ROBINHOOD_RPC_URL))
-  );
+function hasHoldingsRpc(network: Network) {
+  return isHoldingsRpcConfigured(network);
 }
 
 async function startProviderRun(provider: Provider) {
@@ -151,14 +151,15 @@ const defaultDependencies: ChainMonitoringDependencies = {
 export function resolveChainMonitoringInterval(
   value = process.env.CHAIN_MONITORING_INTERVAL_MS,
 ) {
-  const requested = Number(value ?? 300_000);
-  return Number.isFinite(requested) ? Math.max(60_000, requested) : 300_000;
+  const requested = Number(value ?? 60_000);
+  return Number.isFinite(requested) ? Math.max(60_000, requested) : 60_000;
 }
 
 export async function runChainMonitoringCycle(
   log: FastifyBaseLogger,
   dependencies: ChainMonitoringDependencies = defaultDependencies,
 ) {
+  const cycleId = randomUUID();
   const resources = await dependencies.getResources();
   const pairs = groupMonitoringResources(resources);
   const pairsByNetwork: Record<Network, MonitoringPair[]> = {
@@ -171,7 +172,7 @@ export async function runChainMonitoringCycle(
       network === 'solana'
         ? 'solanaMonitoringStatus'
         : 'robinhoodMonitoringStatus'
-    ] = !isProviderConfigured(network)
+    ] = !hasHoldingsRpc(network)
       ? 'waiting-for-credentials'
       : pairsByNetwork[network].length
         ? 'syncing'
@@ -180,14 +181,14 @@ export async function runChainMonitoringCycle(
 
   if (!pairs.length) {
     workerState.chainMonitoringStatus =
-      !isProviderConfigured('solana') && !isProviderConfigured('robinhood')
+      !hasHoldingsRpc('solana') && !hasHoldingsRpc('robinhood')
         ? 'waiting-for-credentials'
         : 'waiting-for-watchlist';
     return { pairs: 0, recordsRead: 0, recordsWritten: 0 };
   }
 
   const configuredPairCount = pairs.filter((pair) =>
-    isProviderConfigured(pair.network),
+    hasHoldingsRpc(pair.network),
   ).length;
   if (!configuredPairCount) {
     workerState.chainMonitoringStatus = 'waiting-for-credentials';
@@ -202,7 +203,7 @@ export async function runChainMonitoringCycle(
 
   for (const network of ['solana', 'robinhood'] as const) {
     const networkPairs = pairsByNetwork[network];
-    if (!networkPairs.length || !isProviderConfigured(network)) continue;
+    if (!networkPairs.length || !hasHoldingsRpc(network)) continue;
     const provider = providerFor(network);
     const runId = await dependencies.startRun(provider);
     let providerRead = 0;
@@ -225,7 +226,7 @@ export async function runChainMonitoringCycle(
                   pair.coins,
                   pair.cursor,
                 );
-          const response = await dependencies.saveObservation(observation);
+          const response = await dependencies.saveObservation({ ...observation, cycleId });
           const saved = z
             .object({
               data: z.object({

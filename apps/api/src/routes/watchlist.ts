@@ -27,7 +27,7 @@ export function registerWatchlistRoutes(
     if (!user) return;
     const query = paginationQuerySchema.parse(request.query);
     const rows = await prisma.watchlistEntry.findMany({
-      where: { userId: user.id },
+      where: { workspaceId: user.workspace.id },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       take: query.limit + 1,
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
@@ -63,7 +63,13 @@ export function registerWatchlistRoutes(
         userId_subject_kind: { userId: user.id, subject, kind: input.kind },
       },
       update: { ...(labelValue !== undefined ? { label: labelValue } : {}) },
-      create: { userId: user.id, subject, kind: input.kind, label: labelValue },
+      create: {
+        userId: user.id,
+        workspaceId: user.workspace.id,
+        subject,
+        kind: input.kind,
+        label: labelValue,
+      },
     });
     return reply.status(201).send({ data });
   });
@@ -81,7 +87,7 @@ export function registerWatchlistRoutes(
         })
         .parse(request.body);
       const existing = await prisma.watchlistEntry.findFirst({
-        where: { id, userId: user.id },
+        where: { id, workspaceId: user.workspace.id },
       });
       if (!existing)
         return reply.status(404).send({
@@ -131,7 +137,7 @@ export function registerWatchlistRoutes(
       if (!user) return;
       const id = z.string().uuid().parse(request.params.id);
       const result = await prisma.watchlistEntry.deleteMany({
-        where: { id, userId: user.id },
+        where: { id, workspaceId: user.workspace.id },
       });
       if (result.count === 0)
         return reply.status(404).send({

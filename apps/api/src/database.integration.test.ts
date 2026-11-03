@@ -78,10 +78,18 @@ describeDatabase('PostgreSQL migration and ownership integration', () => {
         sessionCookie,
         csrfToken: payload.csrfToken,
         userId: payload.data.user.id,
+        workspaceId: (await db.workspace.findUniqueOrThrow({
+          where: { ownerUserId: payload.data.user.id },
+          select: { id: true },
+        })).id,
       };
     };
     const userA = await register(emailA);
     const userB = await register(emailB);
+    expect(userA.workspaceId).not.toBe(userB.workspaceId);
+    expect(
+      await db.workspace.findUnique({ where: { id: userA.workspaceId }, select: { ownerUserId: true } }),
+    ).toEqual({ ownerUserId: userA.userId });
     const duplicateAccount = await app.inject({
       method: 'POST',
       url: '/api/v1/auth/register',
@@ -140,6 +148,7 @@ describeDatabase('PostgreSQL migration and ownership integration', () => {
     });
     expect(saved.statusCode).toBe(201);
     const entryId = saved.json().data.id as string;
+    expect(saved.json().data.workspaceId).toBe(userA.workspaceId);
     const otherUserList = await app.inject({
       method: 'GET',
       url: '/api/v1/watchlist',
@@ -149,6 +158,7 @@ describeDatabase('PostgreSQL migration and ownership integration', () => {
     const privateAlert = await db.alert.create({
       data: {
         userId: userA.userId,
+        workspaceId: userA.workspaceId,
         externalId: `test:${suffix}:alert`,
         platform: 'test',
         tokenAddress: 'test-token',

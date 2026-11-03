@@ -160,22 +160,62 @@ describe('Helius Solana monitoring adapter', () => {
     expect(process.env.HELIUS_API_KEY).toBe(originalApiKey);
   });
 
-  it('reports unconfigured without making an RPC request', async () => {
-    delete process.env.HELIUS_API_KEY;
-    delete process.env.SOLANA_RPC_URL;
-    const fetcher = vi.fn() as unknown as typeof fetch;
+  it('reads holdings from public Solana RPC without Helius and leaves trades unavailable', async () => {
+    vi.stubEnv('HELIUS_API_KEY', '');
+    vi.stubEnv('SOLANA_RPC_URL', '');
+    const fetcher = vi.fn(async (input: URL | RequestInfo) => {
+      expect(String(input)).toBe('https://api.mainnet-beta.solana.com');
+      return rpcResult({ value: [] });
+    }) as unknown as typeof fetch;
     const result = await new ChainMonitoringProviders(
       fetcher,
     ).observeSolanaWallet(wallet, [{ address: solanaMint }], null);
     expect(result.capabilities).toEqual({
-      holdings: 'unconfigured',
+      holdings: 'supported',
       trades: 'unconfigured',
     });
-    expect(fetcher).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(result.errorCode).toBe('HELIUS_UNCONFIGURED');
   });
 });
 
 describe('Robinhood Chain monitoring adapter', () => {
+  it('reads selected token balances from public RPC without Bitquery', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('ROBINHOOD_RPC_URL', '');
+    vi.stubEnv('BITQUERY_API_TOKEN', '');
+    const fetcher = vi.fn(
+      async (input: URL | RequestInfo, init?: RequestInit) => {
+        expect(String(input)).toBe('https://rpc.mainnet.chain.robinhood.com');
+        const body = JSON.parse(String(init?.body)) as {
+          method: string;
+          params: Array<{ data?: string }>;
+        };
+        if (body.method === 'eth_chainId') return rpcResult('0x1237');
+        if (body.method === 'eth_call')
+          return rpcResult(body.params[0]?.data === '0x313ce567' ? '0x6' : '0xf4240');
+        throw new Error(`Unexpected method ${body.method}`);
+      },
+    ) as unknown as typeof fetch;
+    const result = await new ChainMonitoringProviders(
+      fetcher,
+      async () => {},
+    ).observeRobinhoodWallet(
+      robinhoodWallet,
+      [{ address: robinhoodToken, symbol: 'RHT' }],
+      null,
+    );
+
+    expect(result.capabilities).toEqual({
+      holdings: 'supported',
+      trades: 'unconfigured',
+    });
+    expect(result.holdings).toEqual([
+      expect.objectContaining({ tokenAddress: robinhoodToken, quantity: '1' }),
+    ]);
+    expect(result.errorCode).toBe('BITQUERY_UNCONFIGURED');
+  });
+
   it('verifies chain ID, reads selected ERC-20 balances and normalizes DEX buys', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('ROBINHOOD_RPC_URL', 'https://rpc.test/robinhood');

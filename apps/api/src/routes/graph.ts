@@ -33,7 +33,7 @@ export function registerGraphRoutes(
     if (!user) return;
 
     const entries = await prisma.watchlistEntry.findMany({
-      where: { userId: user.id },
+      where: { workspaceId: user.workspace.id },
     });
 
     if (entries.length === 0) return { nodes: [], links: [] };

@@ -16,25 +16,25 @@ afterEach(() => {
 const resources = {
   wallets: [
     {
-      userId: '00000000-0000-4000-8000-000000000001',
+      workspaceId: '00000000-0000-4000-8000-000000000001',
       network: 'solana' as const,
       address: 'So11111111111111111111111111111111111111112',
       normalizedAddress: 'So11111111111111111111111111111111111111112',
     },
     {
-      userId: '00000000-0000-4000-8000-000000000002',
+      workspaceId: '00000000-0000-4000-8000-000000000002',
       network: 'solana' as const,
       address: 'So11111111111111111111111111111111111111112',
       normalizedAddress: 'So11111111111111111111111111111111111111112',
     },
     {
-      userId: '00000000-0000-4000-8000-000000000001',
+      workspaceId: '00000000-0000-4000-8000-000000000001',
       network: 'robinhood' as const,
       address: `0x${'ab'.repeat(20)}`,
       normalizedAddress: `0x${'ab'.repeat(20)}`,
     },
     {
-      userId: '00000000-0000-4000-8000-000000000002',
+      workspaceId: '00000000-0000-4000-8000-000000000002',
       network: 'robinhood' as const,
       address: `0x${'bc'.repeat(20)}`,
       normalizedAddress: `0x${'bc'.repeat(20)}`,
@@ -42,21 +42,21 @@ const resources = {
   ],
   coins: [
     {
-      userId: '00000000-0000-4000-8000-000000000001',
+      workspaceId: '00000000-0000-4000-8000-000000000001',
       network: 'solana' as const,
       address: 'So11111111111111111111111111111111111111112',
       normalizedAddress: 'So11111111111111111111111111111111111111112',
       metadataSymbol: 'WSOL',
     },
     {
-      userId: '00000000-0000-4000-8000-000000000002',
+      workspaceId: '00000000-0000-4000-8000-000000000002',
       network: 'solana' as const,
       address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
       normalizedAddress: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
       metadataSymbol: 'USDC',
     },
     {
-      userId: '00000000-0000-4000-8000-000000000002',
+      workspaceId: '00000000-0000-4000-8000-000000000002',
       network: 'robinhood' as const,
       address: `0x${'ef'.repeat(20)}`,
       normalizedAddress: `0x${'ef'.repeat(20)}`,
@@ -74,10 +74,10 @@ const resources = {
 };
 
 describe('chain monitoring scheduler', () => {
-  it('defaults to five minutes and enforces a safe one-minute minimum', () => {
-    expect(resolveChainMonitoringInterval(undefined)).toBe(300_000);
+  it('defaults to one minute and enforces a safe one-minute minimum', () => {
+    expect(resolveChainMonitoringInterval(undefined)).toBe(60_000);
     expect(resolveChainMonitoringInterval('1000')).toBe(60_000);
-    expect(resolveChainMonitoringInterval('not-a-number')).toBe(300_000);
+    expect(resolveChainMonitoringInterval('not-a-number')).toBe(60_000);
   });
 
   it('only pairs a user’s wallets and coins on the same network, then deduplicates public wallet reads', () => {
@@ -162,13 +162,37 @@ describe('chain monitoring scheduler', () => {
     expect(workerState.chainMonitoringStatus).toBe('degraded');
   });
 
-  it('does not claim live coverage or poll either network without configured providers', async () => {
+  it('polls balance observations through public RPC when provider API keys are absent', async () => {
     vi.stubEnv('HELIUS_API_KEY', '');
     vi.stubEnv('BITQUERY_API_TOKEN', '');
     vi.stubEnv('ROBINHOOD_RPC_URL', '');
-    const observeSolana = vi.fn();
-    const observeRobinhood = vi.fn();
-    const saveObservation = vi.fn();
+    vi.stubEnv('SOLANA_RPC_URL', '');
+    vi.stubEnv('NODE_ENV', 'development');
+    const observeSolana = vi.fn(async () => ({
+      provider: 'helius' as const,
+      network: 'solana' as const,
+      walletAddress: 'So11111111111111111111111111111111111111112',
+      observedAt: '2026-10-30T12:00:00.000Z',
+      cursor: null,
+      capabilities: { holdings: 'supported' as const, trades: 'unconfigured' as const },
+      errorCode: 'HELIUS_UNCONFIGURED',
+      holdings: [],
+      trades: [],
+    }));
+    const observeRobinhood = vi.fn(async () => ({
+      provider: 'bitquery' as const,
+      network: 'robinhood' as const,
+      walletAddress: `0x${'ab'.repeat(20)}`,
+      observedAt: '2026-10-30T12:00:00.000Z',
+      cursor: null,
+      capabilities: { holdings: 'supported' as const, trades: 'unconfigured' as const },
+      errorCode: 'BITQUERY_UNCONFIGURED',
+      holdings: [],
+      trades: [],
+    }));
+    const saveObservation = vi.fn(async () => ({
+      data: { tradesWritten: 0, holdingsWritten: 0 },
+    }));
     const dependencies: ChainMonitoringDependencies = {
       getResources: async () => resources,
       saveObservation,
@@ -183,11 +207,11 @@ describe('chain monitoring scheduler', () => {
     const result = await runChainMonitoringCycle(log, dependencies);
 
     expect(result).toMatchObject({ pairs: 2, recordsRead: 0, recordsWritten: 0 });
-    expect(observeSolana).not.toHaveBeenCalled();
-    expect(observeRobinhood).not.toHaveBeenCalled();
-    expect(saveObservation).not.toHaveBeenCalled();
-    expect(workerState.solanaMonitoringStatus).toBe('waiting-for-credentials');
-    expect(workerState.robinhoodMonitoringStatus).toBe('waiting-for-credentials');
-    expect(workerState.chainMonitoringStatus).toBe('waiting-for-credentials');
+    expect(observeSolana).toHaveBeenCalledTimes(1);
+    expect(observeRobinhood).toHaveBeenCalledTimes(1);
+    expect(saveObservation).toHaveBeenCalledTimes(2);
+    expect(workerState.solanaMonitoringStatus).toBe('live');
+    expect(workerState.robinhoodMonitoringStatus).toBe('live');
+    expect(workerState.chainMonitoringStatus).toBe('idle');
   });
 });

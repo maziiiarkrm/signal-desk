@@ -6,6 +6,10 @@ import { isUniqueConstraintError } from '../errors.js';
 import { thresholdCount } from '../combos/evaluation.js';
 
 const idSchema = z.string().uuid();
+const comboEventHistoryQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  cursor: idSchema.optional(),
+});
 const thresholdSchema = z
   .object({
     mode: z.enum(['any', 'all', 'k_of_n']),
@@ -19,11 +23,27 @@ const definitionSchema = z
     personIds: z.array(idSchema),
     walletIds: z.array(idSchema),
     coinIds: z.array(idSchema),
+    emailEnabled: z.boolean().optional(),
+    telegramEnabled: z.boolean().optional(),
+    notificationFrequency: z.enum(['once', 'every_check', 'limited']).default('once'),
+    notificationLimit: z.number().int().min(1).max(100).nullable().optional(),
     holderThreshold: thresholdSchema,
     coinThreshold: thresholdSchema,
   })
   .strict()
   .superRefine((input, context) => {
+    if (input.notificationFrequency === 'limited' && !input.notificationLimit)
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['notificationLimit'],
+        message: 'Set how many qualifying checks should send notifications.',
+      });
+    if (input.notificationFrequency !== 'limited' && input.notificationLimit != null)
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['notificationLimit'],
+        message: 'A notification limit is only used with the limited frequency.',
+      });
     for (const [field, ids] of Object.entries({
       personIds: input.personIds,
       walletIds: input.walletIds,
@@ -78,25 +98,25 @@ type Transaction = Prisma.TransactionClient;
 
 async function lockComboResources(
   transaction: Transaction,
-  userId: string,
+  workspaceId: string,
   input: ComboDefinition,
 ) {
   for (const personId of [...input.personIds].sort())
     await transaction.$queryRaw`
       SELECT "id" FROM "WatchlistPerson"
-      WHERE "id" = ${personId}::uuid AND "userId" = ${userId}::uuid
+      WHERE "id" = ${personId}::uuid AND "workspaceId" = ${workspaceId}::uuid
       FOR UPDATE
     `;
   for (const walletId of [...input.walletIds].sort())
     await transaction.$queryRaw`
       SELECT "id" FROM "WatchlistWallet"
-      WHERE "id" = ${walletId}::uuid AND "userId" = ${userId}::uuid
+      WHERE "id" = ${walletId}::uuid AND "workspaceId" = ${workspaceId}::uuid
       FOR UPDATE
     `;
   for (const coinId of [...input.coinIds].sort())
     await transaction.$queryRaw`
       SELECT "id" FROM "WatchedCoin"
-      WHERE "id" = ${coinId}::uuid AND "userId" = ${userId}::uuid
+      WHERE "id" = ${coinId}::uuid AND "workspaceId" = ${workspaceId}::uuid
       FOR UPDATE
     `;
 }
@@ -115,24 +135,24 @@ function sendConflict(reply: FastifyReply, requestId: string, message: string) {
 
 async function validateOwnedSelection(
   transaction: Transaction,
-  userId: string,
+  workspaceId: string,
   input: ComboDefinition,
 ) {
   const [people, wallets, coins] = await Promise.all([
     input.personIds.length
       ? transaction.watchlistPerson.findMany({
-          where: { userId, id: { in: input.personIds } },
+          where: { workspaceId, id: { in: input.personIds } },
           select: { id: true },
         })
       : Promise.resolve([]),
     input.walletIds.length
       ? transaction.watchlistWallet.findMany({
-          where: { userId, id: { in: input.walletIds } },
+          where: { workspaceId, id: { in: input.walletIds } },
           select: { id: true, personId: true },
         })
       : Promise.resolve([]),
     transaction.watchedCoin.findMany({
-      where: { userId, id: { in: input.coinIds } },
+      where: { workspaceId, id: { in: input.coinIds } },
       select: { id: true },
     }),
   ]);
@@ -149,7 +169,7 @@ async function validateOwnedSelection(
   if (input.personIds.length && input.walletIds.length) {
     const overlap = await transaction.watchlistWallet.findFirst({
       where: {
-        userId,
+        workspaceId,
         personId: { in: input.personIds },
         id: { in: input.walletIds },
       },
@@ -165,6 +185,7 @@ async function writeMembers(
   transaction: Transaction,
   comboId: string,
   userId: string,
+  workspaceId: string,
   input: ComboDefinition,
 ) {
   await Promise.all([
@@ -173,6 +194,7 @@ async function writeMembers(
           data: input.personIds.map((personId) => ({
             comboId,
             userId,
+            workspaceId,
             personId,
           })),
         })
@@ -182,12 +204,13 @@ async function writeMembers(
           data: input.walletIds.map((walletId) => ({
             comboId,
             userId,
+            workspaceId,
             walletId,
           })),
         })
       : Promise.resolve(),
     transaction.comboCoinMember.createMany({
-      data: input.coinIds.map((coinId) => ({ comboId, userId, coinId })),
+      data: input.coinIds.map((coinId) => ({ comboId, userId, workspaceId, coinId })),
     }),
   ]);
 }
@@ -203,15 +226,43 @@ function thresholdFields(input: ComboDefinition) {
   };
 }
 
+function resolveChainMonitoringIntervalMs(value = process.env.CHAIN_MONITORING_INTERVAL_MS) {
+  const requested = Number(value ?? 60_000);
+  return Number.isFinite(requested) ? Math.max(60_000, requested) : 60_000;
+}
+
 export function registerComboRoutes(
   app: FastifyInstance,
   prisma: PrismaClient,
 ) {
+  app.get('/api/v1/watchlist/combo-events', async (request, reply) => {
+    const user = await requireUser(request, reply, prisma);
+    if (!user) return;
+    const query = comboEventHistoryQuerySchema.parse(request.query);
+    const rows = await prisma.comboEvent.findMany({
+      where: { workspaceId: user.workspace.id },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: query.limit + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      include: { combo: { select: { name: true } } },
+    });
+    const hasMore = rows.length > query.limit;
+    const data = hasMore ? rows.slice(0, query.limit) : rows;
+    return {
+      data,
+      pagination: {
+        limit: query.limit,
+        hasMore,
+        nextCursor: hasMore ? data.at(-1)?.id : null,
+      },
+    };
+  });
+
   app.get('/api/v1/watchlist/combos', async (request, reply) => {
     const user = await requireUser(request, reply, prisma);
     if (!user) return;
     const combos = await prisma.comboWatchlist.findMany({
-      where: { userId: user.id },
+      where: { workspaceId: user.workspace.id },
       include: {
         people: { include: { person: { select: { id: true, name: true } } } },
         wallets: {
@@ -257,7 +308,7 @@ export function registerComboRoutes(
       .map((combo) => combo.id);
     if (staleComboIds.length)
       await prisma.comboWatchlist.updateMany({
-        where: { id: { in: staleComboIds }, userId: user.id },
+        where: { id: { in: staleComboIds }, workspaceId: user.workspace.id },
         data: {
           evaluationStatus: 'indeterminate',
           evaluationError: 'STALE_HOLDINGS',
@@ -279,6 +330,7 @@ export function registerComboRoutes(
               : 'unavailable',
         };
       }),
+      checkIntervalMs: resolveChainMonitoringIntervalMs(),
     };
   });
 
@@ -290,22 +342,30 @@ export function registerComboRoutes(
     try {
       const combo = await prisma.$transaction(
         async (transaction) => {
-          await lockComboResources(transaction, user.id, input);
+          await lockComboResources(transaction, user.workspace.id, input);
           const selection = await validateOwnedSelection(
             transaction,
-            user.id,
+            user.workspace.id,
             input,
           );
           if (selection.kind !== 'valid') return selection;
           const created = await transaction.comboWatchlist.create({
             data: {
               userId: user.id,
+              workspaceId: user.workspace.id,
               name,
               normalizedName: name.toLowerCase(),
+              emailEnabled: input.emailEnabled ?? false,
+              telegramEnabled: input.telegramEnabled ?? false,
+              notificationFrequency: input.notificationFrequency,
+              notificationLimit: input.notificationFrequency === 'limited'
+                ? input.notificationLimit ?? null
+                : null,
+              notificationCount: 0,
               ...thresholdFields(input),
             },
           });
-          await writeMembers(transaction, created.id, user.id, input);
+          await writeMembers(transaction, created.id, user.id, user.workspace.id, input);
           return { kind: 'created' as const, combo: created };
         },
       );
@@ -341,18 +401,18 @@ export function registerComboRoutes(
           async (transaction) => {
             await transaction.$queryRaw`
               SELECT "id" FROM "ComboWatchlist"
-              WHERE "id" = ${comboId}::uuid AND "userId" = ${user.id}::uuid
+              WHERE "id" = ${comboId}::uuid AND "workspaceId" = ${user.workspace.id}::uuid
               FOR UPDATE
             `;
             const existing = await transaction.comboWatchlist.findFirst({
-              where: { id: comboId, userId: user.id },
+              where: { id: comboId, workspaceId: user.workspace.id },
               select: { id: true },
             });
             if (!existing) return { kind: 'not-found' as const };
-            await lockComboResources(transaction, user.id, input);
+            await lockComboResources(transaction, user.workspace.id, input);
             const selection = await validateOwnedSelection(
               transaction,
-              user.id,
+              user.workspace.id,
               input,
             );
             if (selection.kind !== 'valid') return selection;
@@ -363,6 +423,11 @@ export function registerComboRoutes(
                 name,
                 normalizedName: name.toLowerCase(),
                 ...thresholdFields(input),
+                notificationFrequency: input.notificationFrequency,
+                notificationLimit: input.notificationFrequency === 'limited'
+                  ? input.notificationLimit ?? null
+                  : null,
+                notificationCount: 0,
                 evaluationStatus: 'indeterminate',
                 evaluationError: 'RULE_UPDATED',
                 matchedCoinCount: 0,
@@ -373,16 +438,16 @@ export function registerComboRoutes(
             });
             await Promise.all([
               transaction.comboPersonMember.deleteMany({
-                where: { comboId, userId: user.id },
+              where: { comboId, workspaceId: user.workspace.id },
               }),
               transaction.comboWalletMember.deleteMany({
-                where: { comboId, userId: user.id },
+              where: { comboId, workspaceId: user.workspace.id },
               }),
               transaction.comboCoinMember.deleteMany({
-                where: { comboId, userId: user.id },
+              where: { comboId, workspaceId: user.workspace.id },
               }),
             ]);
-            await writeMembers(transaction, comboId, user.id, input);
+            await writeMembers(transaction, comboId, user.id, user.workspace.id, input);
             return { kind: 'updated' as const };
           },
         );
@@ -395,7 +460,7 @@ export function registerComboRoutes(
           );
         return {
           data: await prisma.comboWatchlist.findFirst({
-            where: { id: comboId, userId: user.id },
+            where: { id: comboId, workspaceId: user.workspace.id },
           }),
         };
       } catch (error) {
@@ -417,7 +482,7 @@ export function registerComboRoutes(
       if (!user) return;
       const comboId = idSchema.parse(request.params.comboId);
       const deleted = await prisma.comboWatchlist.deleteMany({
-        where: { id: comboId, userId: user.id },
+        where: { id: comboId, workspaceId: user.workspace.id },
       });
       if (!deleted.count) return sendNotFound(reply, request.id);
       return reply.status(204).send();

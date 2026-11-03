@@ -65,10 +65,15 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
         payload: { email, password: 'correct horse battery staple' },
       });
       expect(response.statusCode).toBe(201);
+      const userId = response.json().data.user.id as string;
       return {
         cookie: String(response.headers['set-cookie']).split(';')[0]!,
         csrf: response.json().csrfToken as string,
-        userId: response.json().data.user.id as string,
+        userId,
+        workspaceId: (await db.workspace.findUniqueOrThrow({
+          where: { ownerUserId: userId },
+          select: { id: true },
+        })).id,
       };
     };
     const userA = await register(emailA);
@@ -373,6 +378,7 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
     const legacyWallet = await db.watchlistEntry.create({
       data: {
         userId: userA.userId,
+        workspaceId: userA.workspaceId,
         kind: 'wallet',
         subject: evmAddress.toLowerCase(),
         label: 'Old label is not reused',
