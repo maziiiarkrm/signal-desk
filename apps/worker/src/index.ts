@@ -8,6 +8,7 @@ import { startChainMonitoringLoop } from './chain-monitoring/sync.js';
 import { startAlertDeliveryLoop } from './alert-delivery/worker.js';
 import { streamAlerts } from './streams/fomo-alerts.js';
 import { streamPumpfunTrades } from './streams/pumpfun.js';
+import { disconnectPumpDev, streamPumpDev } from './streams/pumpdev.js';
 import {
   streamPumpPortal,
   disconnectPumpPortal,
@@ -16,6 +17,7 @@ import {
 const app = createWorkerApp(() => ({
   stream: workerState.streamStatus,
   pumpfun: workerState.pumpfunStreamStatus,
+  pumpdev: workerState.pumpdevStreamStatus,
   pumpportal: workerState.pumpportalStreamStatus,
   sync: workerState.syncStatus,
   chainMonitoring: workerState.chainMonitoringStatus,
@@ -33,6 +35,7 @@ try {
     {
       fomo: Boolean(process.env.FOMO_API_KEY),
       bitquery: Boolean(process.env.BITQUERY_API_TOKEN),
+      pumpdevApiKey: Boolean(process.env.PUMPDEV_API_KEY),
       pumpportal: Boolean(process.env.PUMPPORTAL_API_KEY),
       helius: Boolean(process.env.HELIUS_API_KEY),
       robinhoodRpc: Boolean(process.env.ROBINHOOD_RPC_URL),
@@ -57,12 +60,15 @@ if (process.env.ALERT_DELIVERY_ENABLED === 'true')
 if (process.env.FOMO_STREAM_ENABLED === 'true') void streamAlerts(app.log);
 if (process.env.PUMPFUN_STREAM_ENABLED === 'true')
   void streamPumpfunTrades(app.log);
+if (process.env.PUMPDEV_STREAM_ENABLED === 'true')
+  void streamPumpDev(app.log);
 if (process.env.PUMPPORTAL_STREAM_ENABLED === 'true')
   void streamPumpPortal(app.log);
 
 async function shutdown() {
   workerState.stopped = true;
   workerState.currentSocket?.close(1000, 'Worker shutting down');
+  disconnectPumpDev();
   disconnectPumpPortal();
   await app.close();
   process.exit(0);

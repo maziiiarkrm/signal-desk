@@ -7,6 +7,8 @@ export const workerState = {
     process.env.FOMO_STREAM_ENABLED === 'true' ? 'starting' : 'disabled',
   pumpfunStreamStatus:
     process.env.PUMPFUN_STREAM_ENABLED === 'true' ? 'starting' : 'disabled',
+  pumpdevStreamStatus:
+    process.env.PUMPDEV_STREAM_ENABLED === 'true' ? 'starting' : 'disabled',
   pumpportalStreamStatus:
     process.env.PUMPPORTAL_STREAM_ENABLED === 'true' ? 'starting' : 'disabled',
   syncStatus:

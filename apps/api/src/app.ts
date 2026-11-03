@@ -8,10 +8,7 @@ import { registerAuthRoutes } from './auth.js';
 import { hasEmailProviderCredentials } from './delivery/email-config.js';
 import { FomoProvider } from './providers/fomo.js';
 import { isFomoConfigured } from './providers/fomo-client.js';
-import {
-  PumpFunDataProvider,
-  isBitqueryConfigured,
-} from './providers/bitquery.js';
+import { PumpFunProvider } from './providers/pumpfun.js';
 import { ProviderError } from './providers/provider-error.js';
 import { ApiError } from './errors.js';
 import { hasValidBearer } from './security.js';
@@ -49,6 +46,7 @@ export async function createApiApp(
     (process.env.FOMO_API_KEY ||
       process.env.X_API_BEARER_TOKEN ||
       process.env.BITQUERY_API_TOKEN ||
+      process.env.PUMP_API_KEY ||
       process.env.HELIUS_API_KEY ||
       process.env.SOLANA_RPC_URL ||
       process.env.ROBINHOOD_RPC_URL ||
@@ -91,6 +89,7 @@ export async function createApiApp(
       {
         fomo: Boolean(process.env.FOMO_API_KEY),
         bitquery: Boolean(process.env.BITQUERY_API_TOKEN),
+        pumpApi: Boolean(process.env.PUMP_API_KEY),
         xApi: Boolean(process.env.X_API_BEARER_TOKEN),
         helius: Boolean(process.env.HELIUS_API_KEY),
         solanaRpc: Boolean(process.env.SOLANA_RPC_URL),
@@ -243,7 +242,7 @@ export async function createApiApp(
     service: 'Crypto Trader Intelligence',
     providers: {
       fomo: providerStatus(isFomoConfigured()),
-      pumpfun: providerStatus(isBitqueryConfigured()),
+      pumpfun: providerStatus(PumpFunProvider.isConfigured()),
       x: providerStatus(Boolean(process.env.X_API_BEARER_TOKEN)),
       pumpportal: providerStatus(Boolean(process.env.PUMPPORTAL_API_KEY)),
     },
@@ -251,7 +250,7 @@ export async function createApiApp(
   app.get('/api/v1/providers/status', async () => ({
     data: {
       fomo: FomoProvider.getProviderStatus(),
-      pumpfun: PumpFunDataProvider.getProviderStatus(),
+      pumpfun: PumpFunProvider.getProviderStatus(),
       pumpportal: {
         name: 'pumpportal',
         status: process.env.PUMPPORTAL_API_KEY ? 'configured' : 'unconfigured',

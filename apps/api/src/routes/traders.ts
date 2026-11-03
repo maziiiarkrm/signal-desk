@@ -14,7 +14,9 @@ import {
   isFomoConfigured,
 } from '../providers/fomo-client.js';
 import { discoverByXHandle, FomoProvider } from '../providers/fomo.js';
-import { PumpFunProvider } from '../providers/pumpfun.js';
+import { isSolanaAddress, PumpFunProvider } from '../providers/pumpfun.js';
+import { isPumpFunApiConfigured } from '../providers/pumpfun-client.js';
+import { isBitqueryConfigured } from '../providers/bitquery.js';
 import {
   findTraderProfile,
   persistDossier,
@@ -96,6 +98,15 @@ export function registerTraderRoutes(
       })
       .parse(request.body);
     if (input.platform === 'pumpfun') {
+      if (
+        !isPumpFunApiConfigured() &&
+        !(isSolanaAddress(input.query) && isBitqueryConfigured())
+      )
+        return {
+          data: [],
+          providerStatus: 'unconfigured',
+          message: 'Pump.fun profile search requires an approved PUMP_API_KEY.',
+        };
       const results = await PumpFunProvider.searchProfile(input.query);
       const data: unknown[] = [];
       for (const linkedProfile of results) {
@@ -136,6 +147,25 @@ export function registerTraderRoutes(
               chain: 'solana',
               address: addr,
               normalizedAddress: addr.toLowerCase(),
+              platform: 'pumpfun',
+              profileId: profile.id,
+            },
+          });
+        }
+        if (linkedProfile.wallets?.evm) {
+          const address = linkedProfile.wallets.evm;
+          await prisma.wallet.upsert({
+            where: {
+              chain_normalizedAddress: {
+                chain: 'evm',
+                normalizedAddress: address.toLowerCase(),
+              },
+            },
+            update: {},
+            create: {
+              chain: 'evm',
+              address,
+              normalizedAddress: address.toLowerCase(),
               platform: 'pumpfun',
               profileId: profile.id,
             },
@@ -284,6 +314,70 @@ export function registerTraderRoutes(
       let persisted = false;
       if (
         !trader &&
+        (!platform || platform === 'pumpfun') &&
+        (isPumpFunApiConfigured() || (isSolanaAddress(id) && isBitqueryConfigured()))
+      ) {
+        const pumpProfile = await PumpFunProvider.getProfile(id);
+        if (pumpProfile) {
+          const profile = await prisma.traderProfile.upsert({
+            where: {
+              platform_handle: {
+                platform: 'pumpfun',
+                handle: pumpProfile.providerHandle,
+              },
+            },
+            update: {
+              displayName: pumpProfile.displayName ?? null,
+              bio: pumpProfile.bio ?? null,
+              avatarUrl: pumpProfile.avatarUrl ?? null,
+            },
+            create: {
+              platform: 'pumpfun',
+              handle: pumpProfile.providerHandle,
+              externalProfileId: pumpProfile.externalId ?? null,
+              displayName: pumpProfile.displayName ?? null,
+              bio: pumpProfile.bio ?? null,
+              avatarUrl: pumpProfile.avatarUrl ?? null,
+            },
+          });
+          for (const [chain, address] of [
+            ['solana', pumpProfile.wallets?.solana],
+            ['evm', pumpProfile.wallets?.evm],
+          ] as const) {
+            if (!address) continue;
+            await prisma.wallet.upsert({
+              where: {
+                chain_normalizedAddress: {
+                  chain,
+                  normalizedAddress: address.toLowerCase(),
+                },
+              },
+              update: {},
+              create: {
+                chain,
+                address,
+                normalizedAddress: address.toLowerCase(),
+                platform: 'pumpfun',
+                profileId: profile.id,
+              },
+            });
+          }
+          trader = await prisma.traderProfile.findUnique({
+            where: { id: profile.id },
+            include: {
+              wallets: true,
+              evidence: {
+                orderBy: { observedAt: 'desc' },
+                take: 25,
+                include: { xProfile: true },
+              },
+            },
+          });
+          persisted = Boolean(trader);
+        }
+      }
+      if (
+        !trader &&
         !z.string().uuid().safeParse(id).success &&
         isFomoConfigured() &&
         (!platform || platform === 'fomo')
@@ -322,7 +416,7 @@ export function registerTraderRoutes(
     const query = z
       .object({
         limit: z.coerce.number().int().min(1).max(100).default(25),
-        cursor: z.string().uuid().optional(),
+        cursor: z.string().max(2_048).optional(),
         platform: z.string().min(1).max(32).optional(),
       })
       .parse(request.query);
@@ -339,11 +433,30 @@ export function registerTraderRoutes(
           requestId: request.id,
         },
       });
+    if (profile.platform === 'pumpfun' && isPumpFunApiConfigured()) {
+      const page = await PumpFunProvider.getHistoricalTrades({
+        handle: profile.handle,
+        limit: query.limit,
+        cursor: query.cursor,
+      });
+      return {
+        data: page.trades,
+        pagination: {
+          limit: query.limit,
+          hasMore: Boolean(page.nextCursor),
+          nextCursor: page.nextCursor ?? null,
+        },
+        source: 'pumpfun-developer-api',
+      };
+    }
+    const dbCursor = query.cursor
+      ? z.string().uuid().parse(query.cursor)
+      : undefined;
     const rows = await prisma.trade.findMany({
       where: { traderProfileId: profile.id },
       orderBy: [{ tradedAt: 'desc' }, { id: 'asc' }],
       take: query.limit + 1,
-      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      ...(dbCursor ? { cursor: { id: dbCursor }, skip: 1 } : {}),
     });
     if (
       rows.length === 0 &&

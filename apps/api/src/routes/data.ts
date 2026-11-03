@@ -9,8 +9,9 @@ import {
 import { getFomoLeaderboard } from '../providers/fomo-client.js';
 import {
   getNormalizedPumpfunTokenTrades,
-  PumpFunDataProvider,
 } from '../providers/bitquery.js';
+import { PumpFunProvider } from '../providers/pumpfun.js';
+import { isPumpFunApiConfigured } from '../providers/pumpfun-client.js';
 
 export function registerDataRoutes(
   app: FastifyInstance,
@@ -106,21 +107,45 @@ export function registerDataRoutes(
     },
   );
 
-  app.get<{ Params: { address: string }; Querystring: { limit?: string } }>(
+  app.get<{ Params: { address: string }; Querystring: { limit?: string; cursor?: string } }>(
     '/api/v1/pumpfun/wallets/:address/trades',
     async (request) => {
       walletAddressSchema.parse(request.params.address);
       const query = z
-        .object({ limit: z.coerce.number().int().min(1).max(100).default(50) })
+        .object({
+          limit: z.coerce.number().int().min(1).max(100).default(50),
+          cursor: z.string().max(2_048).optional(),
+        })
         .parse(request.query);
+      const page = await PumpFunProvider.getHistoricalTrades({
+        wallet: request.params.address,
+        limit: query.limit,
+        cursor: query.cursor,
+      });
       return {
-        data: (
-          await PumpFunDataProvider.getHistoricalTrades({
-            wallet: request.params.address,
-            limit: query.limit,
-          })
-        ).trades,
-        source: 'bitquery-solana',
+        data: page.trades,
+        pagination: {
+          limit: query.limit,
+          hasMore: Boolean(page.nextCursor),
+          nextCursor: page.nextCursor ?? null,
+        },
+        source: isPumpFunApiConfigured() ? 'pumpfun-developer-api' : 'bitquery-solana',
+      };
+    },
+  );
+
+  app.get<{ Params: { id: string }; Querystring: { mints?: string } }>(
+    '/api/v1/pumpfun/users/:id/positions',
+    async (request) => {
+      const id = z.string().trim().min(1).max(128).parse(request.params.id);
+      const query = z.object({
+        mints: z.string().min(1).max(26_000).transform((value) =>
+          [...new Set(value.split(',').map((mint) => mint.trim()).filter(Boolean))],
+        ).pipe(z.array(z.string().min(1).max(128)).min(1).max(200)),
+      }).parse(request.query);
+      return {
+        data: await PumpFunProvider.getPositions(id, query.mints),
+        source: 'pumpfun-developer-api',
       };
     },
   );

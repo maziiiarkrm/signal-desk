@@ -5,6 +5,7 @@ export function createWorkerApp(
     stream: string;
     sync: string;
     pumpfun?: string;
+    pumpdev?: string;
     pumpportal?: string;
     chainMonitoring?: string;
     solana?: string;

@@ -111,6 +111,6 @@ export interface TradeDiscoveryProvider {
   getHistoricalTrades?: (
     params: TradeHistoryParams,
   ) => Promise<TradeHistoryResult>;
-  getPositions?: (handle: string) => Promise<NormalizedPosition[]>;
+  getPositions?: (handle: string, mints?: string[]) => Promise<NormalizedPosition[]>;
   getProviderStatus: () => ProviderStatusInfo;
 }
