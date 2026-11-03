@@ -36,4 +36,65 @@ describe('alert delivery message templates', () => {
       details: { matchedCoinCount: 0 },
     })).toContain('0 qualifying coin');
   });
+
+  it('shows matched coins, Traders, wallet addresses, and balances in combo alerts', () => {
+    const payload = {
+      template: 'combo_event',
+      comboName: 'Pump Alert',
+      eventType: 'qualified',
+      occurredAt: '2026-11-02T13:33:07.606Z',
+      details: {
+        matchedCoinCount: 1,
+        matchedCoins: [
+          {
+            coinName: 'Example Token',
+            coinSymbol: 'EXM',
+            network: 'solana',
+            tokenAddress: 'So11111111111111111111111111111111111111112',
+            qualifies: true,
+            holders: [
+              {
+                holderName: '<Trader One>',
+                holderKind: 'person',
+                walletAddress: '11111111111111111111111111111111',
+                quantity: '42.5',
+              },
+            ],
+          },
+        ],
+      },
+    } as const;
+    const email = renderEmail(payload);
+    const telegram = renderTelegramMessage(payload);
+
+    expect(email.text).toContain('1 qualifying coin');
+    expect(email.text).toContain('Example Token (EXM)');
+    expect(email.text).toContain('Trader <Trader One> · 42.5 EXM');
+    expect(email.text).toContain('Wallet: 11111111111111111111111111111111');
+    expect(email.html).toContain('&lt;Trader One&gt;');
+    expect(email.html).not.toContain('<Trader One>');
+    expect(telegram).toContain('<b>Example Token</b>');
+    expect(telegram).toContain('<code>EXM</code>');
+    expect(telegram).toContain('42.5 EXM');
+    expect(telegram).toContain('11111111111111111111111111111111');
+    expect(telegram).toContain('&lt;Trader One&gt;');
+    expect(telegram).not.toContain('<Trader One>');
+  });
+
+  it('renders qualification reminders as repeat notices', () => {
+    const message = renderEmail({
+      template: 'combo_event',
+      comboName: 'Pump Alert',
+      eventType: 'qualification_reminder',
+      details: { matchedCoinCount: 1 },
+    });
+    expect(message.subject).toBe('Pump Alert still qualifies');
+    expect(message.text).toContain('Pump Alert still qualifies.');
+    expect(renderTelegramMessage({
+      template: 'combo_event',
+      comboName: 'Pump Alert',
+      eventType: 'qualification_reminder',
+      details: { matchedCoinCount: 1 },
+    })).toContain('STILL QUALIFIES');
+  });
 });

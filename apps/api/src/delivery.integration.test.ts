@@ -63,11 +63,16 @@ describeDatabase('alert delivery PostgreSQL/API integration', () => {
         payload: { email, password: 'correct horse battery staple' },
       });
       expect(response.statusCode).toBe(201);
-      createdUserIds.push(response.json().data.user.id as string);
+      const userId = response.json().data.user.id as string;
+      createdUserIds.push(userId);
       return {
         cookie: String(response.headers['set-cookie']).split(';')[0]!,
         csrf: response.json().csrfToken as string,
-        userId: response.json().data.user.id as string,
+        userId,
+        workspaceId: (await db.workspace.findUniqueOrThrow({
+          where: { ownerUserId: userId },
+          select: { id: true },
+        })).id,
       };
     };
     const userA = await register(emailA);
@@ -81,6 +86,7 @@ describeDatabase('alert delivery PostgreSQL/API integration', () => {
     const person = await db.watchlistPerson.create({
       data: {
         userId: userA.userId,
+        workspaceId: userA.workspaceId,
         name: 'Delivery person',
         normalizedName: `delivery-person-${randomUUID()}`,
       },
@@ -104,6 +110,7 @@ describeDatabase('alert delivery PostgreSQL/API integration', () => {
       where: { userId: userA.userId, sourceType: 'email_verification' },
       orderBy: { createdAt: 'desc' },
     });
+    expect(verificationOutbox.workspaceId).toBe(userA.workspaceId);
     const payload = verificationOutbox.payload as { verificationCode: string };
     const code = payload.verificationCode;
     expect(code).toMatch(/^\d{8}$/);
@@ -137,6 +144,7 @@ describeDatabase('alert delivery PostgreSQL/API integration', () => {
     const holderOutbox = await db.deliveryOutbox.create({
       data: {
         userId: userA.userId,
+        workspaceId: userA.workspaceId,
         channel: 'email',
         sourceType: 'holder_activity',
         sourceId: person.id,

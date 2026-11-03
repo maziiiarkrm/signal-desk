@@ -100,7 +100,12 @@ export async function sendTelegramMessage(
 ) {
   const result = await telegramRequest(
     'sendMessage',
-    { chat_id: chatId, text: renderTelegramMessage(payload), disable_web_page_preview: true },
+    {
+      chat_id: chatId,
+      text: renderTelegramMessage(payload),
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+    },
     fetcher,
   );
   const messageId =

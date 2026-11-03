@@ -41,6 +41,7 @@ async function channelEnabled(
   prisma: Prisma.TransactionClient,
   outbox: {
     userId: string;
+    workspaceId: string;
     channel: 'email' | 'telegram';
     sourceType: 'holder_activity' | 'combo_event' | 'email_verification';
     sourceId: string | null;
@@ -50,7 +51,7 @@ async function channelEnabled(
   if (outbox.sourceType === 'email_verification') return true;
   if (outbox.sourceType === 'combo_event' && outbox.sourceId) {
     const combo = await prisma.comboWatchlist.findFirst({
-      where: { id: outbox.sourceId, userId: outbox.userId },
+      where: { id: outbox.sourceId, workspaceId: outbox.workspaceId },
       select: { emailEnabled: true, telegramEnabled: true },
     });
     if (!combo) return false;
@@ -73,11 +74,13 @@ async function channelEnabled(
       ? await prisma.personDeliveryPreference.findUnique({
           where: {
             userId_personId: { userId: outbox.userId, personId: holderId },
+            workspaceId: outbox.workspaceId,
           },
         })
       : await prisma.walletDeliveryPreference.findUnique({
           where: {
             userId_walletId: { userId: outbox.userId, walletId: holderId },
+            workspaceId: outbox.workspaceId,
           },
         });
   return outbox.channel === 'email'
@@ -93,6 +96,7 @@ async function reconcileBlockedOutbox(
   prisma: PrismaClient,
   input: {
     userId: string;
+    workspaceId: string;
     sourceType: 'holder_activity' | 'combo_event';
     sourceId: string;
     channel: 'email' | 'telegram';
@@ -102,7 +106,7 @@ async function reconcileBlockedOutbox(
   if (input.enabled) {
     await prisma.deliveryOutbox.updateMany({
       where: {
-        userId: input.userId,
+        workspaceId: input.workspaceId,
         sourceType: input.sourceType,
         sourceId: input.sourceId,
         channel: input.channel,
@@ -114,7 +118,7 @@ async function reconcileBlockedOutbox(
   } else {
     await prisma.deliveryOutbox.updateMany({
       where: {
-        userId: input.userId,
+        workspaceId: input.workspaceId,
         sourceType: input.sourceType,
         sourceId: input.sourceId,
         channel: input.channel,
@@ -136,30 +140,30 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
     const [people, wallets, combos, personPreferences, walletPreferences, telegram, emailChallenge] =
       await Promise.all([
         prisma.watchlistPerson.findMany({
-          where: { userId: user.id },
+          where: { workspaceId: user.workspace.id },
           select: { id: true, name: true },
           orderBy: [{ name: 'asc' }, { id: 'asc' }],
         }),
         prisma.watchlistWallet.findMany({
-          where: { userId: user.id, personId: null },
+          where: { workspaceId: user.workspace.id, personId: null },
           select: { id: true, label: true, network: true, normalizedAddress: true },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         }),
         prisma.comboWatchlist.findMany({
-          where: { userId: user.id },
+          where: { workspaceId: user.workspace.id },
           select: { id: true, name: true, emailEnabled: true, telegramEnabled: true },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         }),
-        prisma.personDeliveryPreference.findMany({ where: { userId: user.id } }),
-        prisma.walletDeliveryPreference.findMany({ where: { userId: user.id } }),
+        prisma.personDeliveryPreference.findMany({ where: { workspaceId: user.workspace.id } }),
+        prisma.walletDeliveryPreference.findMany({ where: { workspaceId: user.workspace.id } }),
         prisma.telegramAccount.findUnique({
-          where: { userId: user.id },
+          where: { workspaceId: user.workspace.id },
           select: { username: true, linkedAt: true },
         }),
         prisma.emailVerificationChallenge.findFirst({
           where: {
-            userId: user.id,
-            email: user.email,
+            workspaceId: user.workspace.id,
+            email: user.workspace.notificationEmail ?? undefined,
             consumedAt: null,
             attemptCount: { lt: 5 },
             expiresAt: { gt: new Date() },
@@ -169,14 +173,12 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
       ]);
     const byPerson = new Map(personPreferences.map((item) => [item.personId, item]));
     const byWallet = new Map(walletPreferences.map((item) => [item.walletId, item]));
-    const notificationEmail = user.email.endsWith('@accounts.signaldesk.invalid')
-      ? null
-      : user.email;
+    const notificationEmail = user.workspace.notificationEmail;
     return {
       data: {
         email: {
           address: notificationEmail,
-          verified: notificationEmail !== null && Boolean(user.emailVerifiedAt),
+          verified: notificationEmail !== null && Boolean(user.workspace.notificationEmailVerifiedAt),
           canRemove: Boolean(user.xOAuthAccount),
           configured: isEmailSenderConfigured(),
           verificationPending: Boolean(emailChallenge),
@@ -216,15 +218,16 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
       const input = preferencePatchSchema.parse(request.body);
       if (kind === 'person') {
         const person = await prisma.watchlistPerson.findFirst({
-          where: { id: holderId, userId: user.id },
+          where: { id: holderId, workspaceId: user.workspace.id },
           select: { id: true },
         });
         if (!person) return reply.status(404).send({ error: { code: 'NOT_FOUND' } });
         const preference = await prisma.personDeliveryPreference.upsert({
-          where: { userId_personId: { userId: user.id, personId: holderId } },
+          where: { userId_personId: { userId: user.id, personId: holderId }, workspaceId: user.workspace.id },
           update: input,
           create: {
             userId: user.id,
+            workspaceId: user.workspace.id,
             personId: holderId,
             emailEnabled: input.emailEnabled ?? false,
             telegramEnabled: input.telegramEnabled ?? false,
@@ -235,6 +238,7 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
           if (enabled !== undefined)
             await reconcileBlockedOutbox(prisma, {
               userId: user.id,
+              workspaceId: user.workspace.id,
               sourceType: 'holder_activity',
               sourceId: holderId,
               channel,
@@ -245,7 +249,7 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
       }
 
       const wallet = await prisma.watchlistWallet.findFirst({
-        where: { id: holderId, userId: user.id },
+        where: { id: holderId, workspaceId: user.workspace.id },
         select: { id: true, personId: true },
       });
       if (!wallet) return reply.status(404).send({ error: { code: 'NOT_FOUND' } });
@@ -254,10 +258,11 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
           error: { code: 'PERSON_WALLET_USES_PERSON_PREFERENCES' },
         });
       const preference = await prisma.walletDeliveryPreference.upsert({
-        where: { userId_walletId: { userId: user.id, walletId: holderId } },
+        where: { userId_walletId: { userId: user.id, walletId: holderId }, workspaceId: user.workspace.id },
         update: input,
         create: {
           userId: user.id,
+          workspaceId: user.workspace.id,
           walletId: holderId,
           emailEnabled: input.emailEnabled ?? false,
           telegramEnabled: input.telegramEnabled ?? false,
@@ -268,6 +273,7 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
         if (enabled !== undefined)
           await reconcileBlockedOutbox(prisma, {
             userId: user.id,
+            workspaceId: user.workspace.id,
             sourceType: 'holder_activity',
             sourceId: holderId,
             channel,
@@ -286,7 +292,7 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
       const comboId = z.string().uuid().parse(request.params.comboId);
       const input = preferencePatchSchema.parse(request.body);
       const combo = await prisma.comboWatchlist.updateMany({
-        where: { id: comboId, userId: user.id },
+        where: { id: comboId, workspaceId: user.workspace.id },
         data: input,
       });
       if (!combo.count) return reply.status(404).send({ error: { code: 'NOT_FOUND' } });
@@ -295,6 +301,7 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
         if (enabled !== undefined)
           await reconcileBlockedOutbox(prisma, {
             userId: user.id,
+            workspaceId: user.workspace.id,
             sourceType: 'combo_event',
             sourceId: comboId,
             channel,
@@ -303,7 +310,7 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
       }
       return {
         data: await prisma.comboWatchlist.findFirst({
-          where: { id: comboId, userId: user.id },
+          where: { id: comboId, workspaceId: user.workspace.id },
           select: { id: true, emailEnabled: true, telegramEnabled: true },
         }),
       };
@@ -334,10 +341,10 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
         const item = await transaction.deliveryOutbox.findUnique({
           where: { id },
           include: {
-            user: {
+            workspace: {
               select: {
-                email: true,
-                emailVerifiedAt: true,
+                notificationEmail: true,
+                notificationEmailVerifiedAt: true,
                 telegramAccount: { select: { chatId: true } },
               },
             },
@@ -394,7 +401,7 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
         if (
           item.channel === 'email' &&
           item.sourceType !== 'email_verification' &&
-          !item.user.emailVerifiedAt
+          (!item.workspace.notificationEmail || !item.workspace.notificationEmailVerifiedAt)
         ) {
           await transaction.deliveryOutbox.update({
             where: { id },
@@ -406,7 +413,7 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
           });
           continue;
         }
-        if (item.channel === 'telegram' && !item.user.telegramAccount) {
+        if (item.channel === 'telegram' && !item.workspace.telegramAccount) {
           await transaction.deliveryOutbox.update({
             where: { id },
             data: {
@@ -437,11 +444,11 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
           attemptNumber,
           channel: item.channel,
           payload: item.payload,
-          idempotencyKey: `${item.userId}:${item.channel}:${item.eventKey}`,
-          recipient:
-            item.channel === 'email'
-              ? item.user.email
-              : item.user.telegramAccount!.chatId,
+            idempotencyKey: `${item.workspaceId}:${item.channel}:${item.eventKey}`,
+            recipient:
+              item.channel === 'email'
+                ? item.workspace.notificationEmail!
+                : item.workspace.telegramAccount!.chatId,
         });
       }
       return claimed;
@@ -533,7 +540,7 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
     const user = await requireUser(request, reply, prisma);
     if (!user) return;
     const data = await prisma.deliveryOutbox.findMany({
-      where: { userId: user.id },
+      where: { workspaceId: user.workspace.id },
       select: {
         id: true,
         channel: true,

@@ -9,6 +9,7 @@ export type DeliverySourceValue =
 
 export interface EnqueueDeliveryInput {
   userId: string;
+  workspaceId: string;
   channel: DeliveryChannelValue;
   sourceType: DeliverySourceValue;
   sourceId?: string | null;
@@ -35,6 +36,7 @@ export async function enqueueDeliveries(
   await transaction.deliveryOutbox.createMany({
     data: inputs.map((input) => ({
       userId: input.userId,
+      workspaceId: input.workspaceId,
       channel: input.channel,
       sourceType: input.sourceType,
       sourceId: input.sourceId ?? null,
@@ -60,6 +62,7 @@ export async function enqueueEnabledChannels(
   await transaction.deliveryOutbox.createMany({
     data: channels.map((channel) => ({
       userId: input.userId,
+      workspaceId: input.workspaceId,
       channel,
       sourceType: input.sourceType,
       sourceId: input.sourceId ?? null,

@@ -7,6 +7,7 @@ type Transaction = Prisma.TransactionClient;
 interface TrackedWallet {
   id: string;
   userId: string;
+  workspaceId: string;
   network: 'solana' | 'robinhood';
   address: string;
   normalizedAddress: string;
@@ -18,6 +19,7 @@ interface TrackedWallet {
 interface TrackedCoin {
   id: string;
   userId: string;
+  workspaceId: string;
   network: 'solana' | 'robinhood';
   address: string;
   normalizedAddress: string;
@@ -93,6 +95,7 @@ export async function recordHolderActivity(
       };
       alerts.push({
         userId: wallet.userId,
+        workspaceId: wallet.workspaceId,
         externalId,
         platform: 'onchain',
         walletAddress: wallet.normalizedAddress,
@@ -106,6 +109,7 @@ export async function recordHolderActivity(
       if (preference?.emailEnabled)
         outbox.push({
           userId: wallet.userId,
+          workspaceId: wallet.workspaceId,
           channel: 'email' as const,
           sourceType: 'holder_activity' as const,
           sourceId: holderId,
@@ -115,6 +119,7 @@ export async function recordHolderActivity(
       if (preference?.telegramEnabled)
         outbox.push({
           userId: wallet.userId,
+          workspaceId: wallet.workspaceId,
           channel: 'telegram' as const,
           sourceType: 'holder_activity' as const,
           sourceId: holderId,

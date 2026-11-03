@@ -34,7 +34,7 @@ export function registerTelegramRoutes(
     const user = await requireUser(request, reply, prisma);
     if (!user) return;
     const link = await prisma.telegramAccount.findUnique({
-      where: { userId: user.id },
+      where: { workspaceId: user.workspace.id },
       select: { username: true, linkedAt: true },
     });
     return { data: { linked: Boolean(link), ...link } };
@@ -59,7 +59,7 @@ export function registerTelegramRoutes(
       });
     const recentChallenges = await prisma.telegramLinkChallenge.count({
       where: {
-        userId: user.id,
+        workspaceId: user.workspace.id,
         createdAt: { gt: new Date(Date.now() - 60 * 60_000) },
       },
     });
@@ -75,7 +75,12 @@ export function registerTelegramRoutes(
     const token = randomBytes(32).toString('base64url');
     const expiresAt = new Date(Date.now() + 10 * 60_000);
     await prisma.telegramLinkChallenge.create({
-      data: { userId: user.id, tokenHash: hashLinkToken(token), expiresAt },
+      data: {
+        userId: user.id,
+        workspaceId: user.workspace.id,
+        tokenHash: hashLinkToken(token),
+        expiresAt,
+      },
     });
     return reply.status(201).send({
       data: {
@@ -88,10 +93,10 @@ export function registerTelegramRoutes(
   app.delete('/api/v1/telegram/link', async (request, reply) => {
     const user = await requireUser(request, reply, prisma, true);
     if (!user) return;
-    await prisma.telegramAccount.deleteMany({ where: { userId: user.id } });
+    await prisma.telegramAccount.deleteMany({ where: { workspaceId: user.workspace.id } });
     await prisma.deliveryOutbox.updateMany({
       where: {
-        userId: user.id,
+        workspaceId: user.workspace.id,
         channel: 'telegram',
         status: { in: ['pending', 'processing'] },
       },
@@ -117,7 +122,7 @@ export function registerTelegramRoutes(
       const linked = await prisma.$transaction(async (transaction) => {
         const challenge = await transaction.telegramLinkChallenge.findUnique({
           where: { tokenHash: hashLinkToken(input.startToken) },
-          select: { id: true, userId: true, expiresAt: true, consumedAt: true },
+          select: { id: true, userId: true, workspaceId: true, expiresAt: true, consumedAt: true },
         });
         if (
           !challenge ||
@@ -129,7 +134,7 @@ export function registerTelegramRoutes(
         const linkedElsewhere = await transaction.telegramAccount.findFirst({
           where: {
             telegramUserId: input.telegramUserId,
-            userId: { not: challenge.userId },
+            workspaceId: { not: challenge.workspaceId },
           },
           select: { id: true },
         });
@@ -145,7 +150,7 @@ export function registerTelegramRoutes(
         });
         if (!consumed.count) return 'invalid' as const;
         await transaction.telegramAccount.upsert({
-          where: { userId: challenge.userId },
+          where: { workspaceId: challenge.workspaceId },
           update: {
             telegramUserId: input.telegramUserId,
             chatId: input.chatId,
@@ -154,6 +159,7 @@ export function registerTelegramRoutes(
           },
           create: {
             userId: challenge.userId,
+            workspaceId: challenge.workspaceId,
             telegramUserId: input.telegramUserId,
             chatId: input.chatId,
             username: input.username ?? null,

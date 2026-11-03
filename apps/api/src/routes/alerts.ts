@@ -87,7 +87,7 @@ export function registerAlertRoutes(
     if (!user) return;
     const query = paginationQuerySchema.parse(request.query);
     const rows = await prisma.alert.findMany({
-      where: { userId: user.id },
+      where: { workspaceId: user.workspace.id },
       orderBy: [{ occurredAt: 'desc' }, { id: 'asc' }],
       take: query.limit + 1,
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
@@ -111,7 +111,7 @@ export function registerAlertRoutes(
       if (!user) return;
       const id = z.string().uuid().parse(request.params.id);
       const updated = await prisma.alert.updateMany({
-        where: { id, userId: user.id },
+        where: { id, workspaceId: user.workspace.id },
         data: { readAt: new Date() },
       });
       if (!updated.count)
@@ -131,7 +131,7 @@ export function registerAlertRoutes(
     if (!user) return;
     return {
       data: await prisma.alertPreference.findUnique({
-        where: { userId: user.id },
+        where: { workspaceId: user.workspace.id },
       }),
     };
   });
@@ -141,9 +141,9 @@ export function registerAlertRoutes(
     if (!user) return;
     const input = alertPreferenceSchema.parse(request.body);
     const data = await prisma.alertPreference.upsert({
-      where: { userId: user.id },
+      where: { workspaceId: user.workspace.id },
       update: input,
-      create: { userId: user.id, ...input },
+      create: { userId: user.id, workspaceId: user.workspace.id, ...input },
     });
     return reply.status(201).send({ data });
   });
@@ -153,10 +153,11 @@ export function registerAlertRoutes(
     if (!user) return;
     const input = alertPreferencePatchSchema.parse(request.body);
     const data = await prisma.alertPreference.upsert({
-      where: { userId: user.id },
+      where: { workspaceId: user.workspace.id },
       update: input,
       create: {
         userId: user.id,
+        workspaceId: user.workspace.id,
         enabled: input.enabled ?? true,
         platforms: input.platforms ?? [],
         minimumUsdValue: input.minimumUsdValue ?? null,
@@ -168,7 +169,7 @@ export function registerAlertRoutes(
   app.delete('/api/v1/alert-preferences', async (request, reply) => {
     const user = await requireUser(request, reply, prisma, true);
     if (!user) return;
-    await prisma.alertPreference.deleteMany({ where: { userId: user.id } });
+    await prisma.alertPreference.deleteMany({ where: { workspaceId: user.workspace.id } });
     return reply.status(204).send();
   });
 
@@ -232,6 +233,7 @@ export function registerAlertRoutes(
       await prisma.alert.createMany({
         data: recipients.map((preference) => ({
           userId: preference.userId,
+          workspaceId: preference.workspaceId,
           externalId,
           platform,
           walletAddress: traderInfo.walletAddress,
