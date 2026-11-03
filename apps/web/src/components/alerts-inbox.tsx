@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, RefreshCw } from 'lucide-react';
+import { ComboWatchlists } from './combo-watchlists';
 
 type AlertRecord = {
   id: string;
@@ -14,6 +15,27 @@ type AlertRecord = {
   payload: unknown;
 };
 
+type ComboEventRecord = {
+  id: string;
+  type: string;
+  occurredAt: string | null;
+  createdAt: string;
+  payload: unknown;
+  combo: { name: string };
+};
+
+type HistoryEntry = {
+  key: string;
+  title: string;
+  label: string;
+  description: string;
+  occurredAt: string;
+  readAt: string | null;
+  alert: AlertRecord | null;
+};
+
+type HistoryCursors = { alerts: string | null; comboEvents: string | null };
+
 type LoadState = 'loading' | 'ready' | 'error';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -25,9 +47,8 @@ function errorMessage(payload: unknown, fallback: string) {
     isRecord(payload) &&
     isRecord(payload.error) &&
     typeof payload.error.message === 'string'
-  ) {
+  )
     return payload.error.message;
-  }
   return fallback;
 }
 
@@ -44,50 +65,185 @@ function isAlertRecord(value: unknown): value is AlertRecord {
   );
 }
 
+function isComboEventRecord(value: unknown): value is ComboEventRecord {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.type === 'string' &&
+    (typeof value.occurredAt === 'string' || value.occurredAt === null) &&
+    typeof value.createdAt === 'string' &&
+    isRecord(value.combo) &&
+    typeof value.combo.name === 'string'
+  );
+}
+
 function alertTitle(alert: AlertRecord) {
   const payload = isRecord(alert.payload) ? alert.payload : {};
   const token = isRecord(payload.token) ? payload.token : {};
   return typeof token.symbol === 'string' ? token.symbol : alert.tokenAddress;
 }
 
+function comboEventTitle(event: ComboEventRecord) {
+  const labels: Record<string, string> = {
+    qualified: 'Alert qualified',
+    reactivated: 'Alert reactivated',
+    qualification_reminder: 'Qualification reminder',
+    deactivated: 'Alert deactivated',
+    activity: 'Holder activity',
+  };
+  return `${labels[event.type] ?? 'Alert updated'} · ${event.combo.name}`;
+}
+
+function comboEventDescription(event: ComboEventRecord) {
+  const payload = isRecord(event.payload) ? event.payload : {};
+  const count = typeof payload.matchedCoinCount === 'number'
+    ? `${payload.matchedCoinCount} qualifying ${payload.matchedCoinCount === 1 ? 'coin' : 'coins'}`
+    : '';
+  const matchedCoins = Array.isArray(payload.matchedCoins)
+    ? payload.matchedCoins.filter(isRecord)
+    : [];
+  const coinSummaries = matchedCoins.map((coin) => {
+    const name = typeof coin.coinName === 'string'
+      ? coin.coinName
+      : typeof coin.coinSymbol === 'string'
+        ? coin.coinSymbol
+        : 'Selected coin';
+    const symbol = typeof coin.coinSymbol === 'string' && coin.coinSymbol !== name
+      ? ` (${coin.coinSymbol})`
+      : '';
+    const holders = Array.isArray(coin.holders)
+      ? [...new Set(coin.holders.filter(isRecord).flatMap((holder) =>
+          typeof holder.holderName === 'string' ? [holder.holderName] : [],
+        ))]
+      : [];
+    return `${name}${symbol}${holders.length ? ` · ${holders.join(', ')}` : ''}`;
+  });
+  if (count && coinSummaries.length) return `${count} · ${coinSummaries.join('  |  ')}`;
+  if (count) return count;
+  if (event.type === 'activity') return 'New activity matched this saved alert.';
+  return 'Saved alert status changed.';
+}
+
+function toHistoryEntries(alertRows: unknown[], eventRows: unknown[]) {
+  const entries: HistoryEntry[] = [
+    ...alertRows.filter(isAlertRecord).map((alert) => ({
+      key: `alert:${alert.id}`,
+      title: `${alert.side} · ${alertTitle(alert)}`,
+      label: alert.platform,
+      description: alert.walletAddress
+        ? `Wallet ${alert.walletAddress}`
+        : alert.tokenAddress,
+      occurredAt: alert.occurredAt,
+      readAt: alert.readAt,
+      alert,
+    })),
+    ...eventRows.filter(isComboEventRecord).map((event) => ({
+      key: `combo-event:${event.id}`,
+      title: comboEventTitle(event),
+      label: 'Saved alert',
+      description: comboEventDescription(event),
+      occurredAt: event.occurredAt ?? event.createdAt,
+      readAt: null,
+      alert: null,
+    })),
+  ];
+  return sortHistoryEntries(entries);
+}
+
+function sortHistoryEntries(entries: HistoryEntry[]) {
+  return [...new Map(entries.map((entry) => [entry.key, entry])).values()].sort((a, b) => {
+    const timeDifference = new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime();
+    return timeDifference || b.key.localeCompare(a.key);
+  });
+}
+
 export function AlertsInbox() {
-  const [alerts, setAlerts] = useState<AlertRecord[]>([]);
+  const [view, setView] = useState<'saved' | 'history'>('saved');
+
+  return (
+    <div className="alerts-page">
+      <div className="provider-tabs lookup-mode-tabs alerts-view-tabs" role="group" aria-label="Alerts view">
+        <button
+          type="button"
+          className={`provider-tab${view === 'saved' ? ' active' : ''}`}
+          aria-pressed={view === 'saved'}
+          onClick={() => setView('saved')}
+        >
+          Saved alerts
+        </button>
+        <button
+          type="button"
+          className={`provider-tab${view === 'history' ? ' active' : ''}`}
+          aria-pressed={view === 'history'}
+          onClick={() => setView('history')}
+        >
+          History
+        </button>
+      </div>
+      {view === 'saved' ? <ComboWatchlists /> : <AlertHistory />}
+    </div>
+  );
+}
+
+function AlertHistory() {
+  const [alerts, setAlerts] = useState<HistoryEntry[]>([]);
   const [state, setState] = useState<LoadState>('loading');
   const [error, setError] = useState('');
   const [busyAlert, setBusyAlert] = useState<string | null>(null);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [nextCursors, setNextCursors] = useState<HistoryCursors>({ alerts: null, comboEvents: null });
   const [loadingMore, setLoadingMore] = useState(false);
 
   const loadAlerts = useCallback(async (
     signal?: AbortSignal,
-    cursor?: string,
+    cursors?: HistoryCursors,
     append = false,
   ) => {
     if (append) setLoadingMore(true);
     else setState('loading');
     setError('');
     try {
-      const params = new URLSearchParams({ limit: '50' });
-      if (cursor) params.set('cursor', cursor);
-      const response = await fetch(`/backend/api/v1/alerts?${params}`, { signal });
-      const payload: unknown = await response.json();
-      if (!response.ok) {
-        throw new Error(errorMessage(payload, `Could not load alerts (${response.status})`));
-      }
-      const rows = isRecord(payload) && Array.isArray(payload.data) ? payload.data : [];
-      const pagination = isRecord(payload) && isRecord(payload.pagination)
-        ? payload.pagination
+      const alertParams = new URLSearchParams({ limit: '25' });
+      const eventParams = new URLSearchParams({ limit: '25' });
+      if (cursors?.alerts) alertParams.set('cursor', cursors.alerts);
+      if (cursors?.comboEvents) eventParams.set('cursor', cursors.comboEvents);
+      const shouldFetchAlerts = !append || Boolean(cursors?.alerts);
+      const shouldFetchEvents = !append || Boolean(cursors?.comboEvents);
+      const [alertResponse, eventResponse] = await Promise.all([
+        shouldFetchAlerts
+          ? fetch(`/backend/api/v1/alerts?${alertParams}`, { signal })
+          : Promise.resolve(null),
+        shouldFetchEvents
+          ? fetch(`/backend/api/v1/watchlist/combo-events?${eventParams}`, { signal })
+          : Promise.resolve(null),
+      ]);
+      const [alertPayload, eventPayload]: unknown[] = await Promise.all([
+        alertResponse?.json() ?? Promise.resolve({ data: [], pagination: { nextCursor: null } }),
+        eventResponse?.json() ?? Promise.resolve({ data: [], pagination: { nextCursor: null } }),
+      ]);
+      if (alertResponse && !alertResponse.ok)
+        throw new Error(errorMessage(alertPayload, `Could not load alert history (${alertResponse.status})`));
+      if (eventResponse && !eventResponse.ok)
+        throw new Error(errorMessage(eventPayload, `Could not load saved-alert history (${eventResponse.status})`));
+      const alertRows = isRecord(alertPayload) && Array.isArray(alertPayload.data) ? alertPayload.data : [];
+      const eventRows = isRecord(eventPayload) && Array.isArray(eventPayload.data) ? eventPayload.data : [];
+      const alertPagination = isRecord(alertPayload) && isRecord(alertPayload.pagination)
+        ? alertPayload.pagination
         : {};
+      const eventPagination = isRecord(eventPayload) && isRecord(eventPayload.pagination)
+        ? eventPayload.pagination
+        : {};
+      const nextItems = toHistoryEntries(alertRows, eventRows);
       setAlerts((current) => append
-        ? [...current, ...rows.filter(isAlertRecord)]
-        : rows.filter(isAlertRecord));
-      setNextCursor(
-        typeof pagination.nextCursor === 'string' ? pagination.nextCursor : null,
-      );
+        ? sortHistoryEntries([...current, ...nextItems])
+        : nextItems);
+      setNextCursors({
+        alerts: typeof alertPagination.nextCursor === 'string' ? alertPagination.nextCursor : null,
+        comboEvents: typeof eventPagination.nextCursor === 'string' ? eventPagination.nextCursor : null,
+      });
       setState('ready');
     } catch (cause) {
       if (signal?.aborted) return;
-      setError(cause instanceof Error ? cause.message : 'Could not load alerts.');
+      setError(cause instanceof Error ? cause.message : 'Could not load alert history.');
       if (!append) setState('error');
     } finally {
       if (append) setLoadingMore(false);
@@ -112,22 +268,21 @@ export function AlertsInbox() {
         typeof csrfPayload.data.csrfToken === 'string'
           ? csrfPayload.data.csrfToken
           : null;
-      if (!csrfResponse.ok || !csrfToken) {
+      if (!csrfResponse.ok || !csrfToken)
         throw new Error(errorMessage(csrfPayload, 'Sign in to update alert status.'));
-      }
       const response = await fetch(
         `/backend/api/v1/alerts/${encodeURIComponent(alert.id)}/read`,
         { method: 'PATCH', headers: { 'x-csrf-token': csrfToken } },
       );
       const payload: unknown = await response.json();
-      if (!response.ok) {
+      if (!response.ok)
         throw new Error(errorMessage(payload, `Could not update alert (${response.status})`));
-      }
-      setAlerts((current) =>
-        current.map((item) =>
-          item.id === alert.id ? { ...item, readAt: new Date().toISOString() } : item,
-        ),
-      );
+      const readAt = new Date().toISOString();
+      setAlerts((current) => current.map((item) =>
+        item.alert?.id === alert.id
+          ? { ...item, readAt, alert: { ...item.alert, readAt } }
+          : item,
+      ));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not update alert.');
     } finally {
@@ -136,11 +291,11 @@ export function AlertsInbox() {
   }
 
   return (
-    <section className="alerts-inbox panel" aria-label="Alerts inbox">
+    <section className="alerts-inbox panel" aria-label="Alert history">
       <div className="alerts-inbox-heading">
         <div>
-          <h2>Your alerts</h2>
-          <p>Account alerts from configured public data sources.</p>
+          <h2>History</h2>
+          <p>Events from saved alerts and wallet activity.</p>
         </div>
         <button
           className="text-button alerts-refresh"
@@ -154,41 +309,39 @@ export function AlertsInbox() {
 
       {error && <p className="input-error" role="alert">{error}</p>}
       {state === 'loading' ? (
-        <p className="alerts-message" role="status">Loading alerts…</p>
+        <p className="alerts-message" role="status">Loading alert history…</p>
       ) : state === 'error' ? (
-        <p className="alerts-message">Alerts could not be loaded. Refresh to try again.</p>
+        <p className="alerts-message">Alert history could not be loaded. Refresh to try again.</p>
       ) : alerts.length === 0 ? (
-        <p className="alerts-message">No alerts yet. New account alerts will appear here.</p>
+        <p className="alerts-message">No alert history yet. Matching activity will appear here.</p>
       ) : (
         <ul className="alerts-list">
-          {alerts.map((alert) => {
-            const isRead = Boolean(alert.readAt);
-            const date = new Date(alert.occurredAt);
+          {alerts.map((entry) => {
+            const isRead = !entry.alert || Boolean(entry.readAt);
+            const date = new Date(entry.occurredAt);
             return (
-              <li className={`alert-item${isRead ? ' is-read' : ' is-unread'}`} key={alert.id}>
+              <li className={`alert-item${entry.alert ? (isRead ? ' is-read' : ' is-unread') : ' is-event'}`} key={entry.key}>
                 <span className="alert-unread-mark" aria-hidden="true" />
                 <div className="alert-item-main">
                   <div className="alert-item-title">
-                    <b>{alert.side} · {alertTitle(alert)}</b>
-                    <span className="alert-platform">{alert.platform}</span>
+                    <b>{entry.title}</b>
+                    <span className="alert-platform">{entry.label}</span>
                   </div>
-                  <p>
-                    {alert.walletAddress ? `Wallet ${alert.walletAddress}` : alert.tokenAddress}
-                  </p>
-                  <time dateTime={alert.occurredAt}>
-                    {Number.isNaN(date.getTime()) ? alert.occurredAt : date.toLocaleString()}
+                  <p>{entry.description}</p>
+                  <time dateTime={entry.occurredAt}>
+                    {Number.isNaN(date.getTime()) ? entry.occurredAt : date.toLocaleString()}
                   </time>
                 </div>
-                {!isRead && (
+                {entry.alert && !isRead && (
                   <button
                     className="alert-read-button"
                     type="button"
-                    onClick={() => void markRead(alert)}
-                    disabled={busyAlert === alert.id}
-                    aria-label={`Mark ${alertTitle(alert)} alert as read`}
+                    onClick={() => void markRead(entry.alert!)}
+                    disabled={busyAlert === entry.alert.id}
+                    aria-label={`Mark ${alertTitle(entry.alert)} alert as read`}
                   >
                     <Check size={14} />
-                    {busyAlert === alert.id ? 'Saving…' : 'Mark read'}
+                    {busyAlert === entry.alert.id ? 'Saving…' : 'Mark read'}
                   </button>
                 )}
               </li>
@@ -196,14 +349,14 @@ export function AlertsInbox() {
           })}
         </ul>
       )}
-      {state === 'ready' && nextCursor && (
+      {state === 'ready' && (nextCursors.alerts || nextCursors.comboEvents) && (
         <button
           className="alerts-load-more"
           type="button"
-          onClick={() => void loadAlerts(undefined, nextCursor, true)}
+          onClick={() => void loadAlerts(undefined, nextCursors, true)}
           disabled={loadingMore}
         >
-          {loadingMore ? 'Loading…' : 'Load more alerts'}
+          {loadingMore ? 'Loading…' : 'Load more history'}
         </button>
       )}
     </section>

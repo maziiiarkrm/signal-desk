@@ -19,7 +19,7 @@ describe('AppSidebar visual shell navigation', () => {
     render(<AppSidebar />);
     expect(screen.getByText('SignalDesk')).toBeTruthy();
     const expectedLinks: Array<[string, string]> = [
-      ['Overview', '/'],
+      ['Home', '/'],
       ['Lookup', '/discover'],
       ['Watchlist', '/watchlist'],
       ['Alerts', '/alerts'],

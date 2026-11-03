@@ -71,7 +71,9 @@ describe('WalletExplorerDataState', () => {
       />,
     );
 
-    expect(screen.getByText('Solana wallet')).toBeTruthy();
+    expect(screen.queryByText('Solana wallet')).toBeNull();
+    expect(screen.queryByText('11111111111111111111111111111111')).toBeNull();
+    expect(screen.queryByText(/Source: solana-public-rpc/)).toBeNull();
     expect(screen.getByText('2.5 SOL')).toBeTruthy();
     expect(screen.getByText('USDC')).toBeTruthy();
     expect(screen.getByText('1.25 USDC')).toBeTruthy();
@@ -117,8 +119,8 @@ describe('WalletExplorerDataState', () => {
       />,
     );
 
-    expect(screen.getByText('Robinhood Chain wallet')).toBeTruthy();
+    expect(screen.queryByText('Robinhood Chain wallet')).toBeNull();
     expect(screen.getByText(/Configure an RPC endpoint/)).toBeTruthy();
-    expect(screen.getByText('unconfigured')).toBeTruthy();
+    expect(screen.getByText(/Native balance/).textContent).toContain('unconfigured');
   });
 });

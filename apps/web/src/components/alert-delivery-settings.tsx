@@ -3,16 +3,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bell, ExternalLink, LoaderCircle, Pencil, RefreshCw, Trash2, Unlink } from 'lucide-react';
 
-type HolderPreference = {
-  id: string;
-  name?: string;
-  label?: string | null;
-  normalizedAddress?: string;
-  network?: 'solana' | 'robinhood';
-  emailEnabled: boolean;
-  telegramEnabled: boolean;
-};
-
 type DeliverySettings = {
   email: {
     address: string | null;
@@ -27,14 +17,6 @@ type DeliverySettings = {
     username?: string | null;
     linkedAt?: string | null;
   };
-  people: HolderPreference[];
-  wallets: HolderPreference[];
-  combos: Array<{
-    id: string;
-    name: string;
-    emailEnabled: boolean;
-    telegramEnabled: boolean;
-  }>;
 };
 
 async function readError(response: Response) {
@@ -112,20 +94,6 @@ export function AlertDeliverySettings() {
       telegramPollGeneration.current += 1;
     };
   }, [load]);
-
-  async function updatePreference(path: string, body: unknown) {
-    setBusy(true);
-    setMessage('');
-    try {
-      await mutate(path, 'PATCH', body);
-      setMessage('Delivery preferences updated.');
-      await load();
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Could not update preferences.');
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function resendVerification() {
     setBusy(true);
@@ -289,54 +257,12 @@ export function AlertDeliverySettings() {
     }
   }
 
-  function renderChannels(
-    type: 'person' | 'wallet' | 'combo',
-    item: HolderPreference | DeliverySettings['combos'][number],
-  ) {
-    const title = type === 'person'
-      ? (item as HolderPreference).name ?? 'Person'
-      : type === 'wallet'
-        ? (item as HolderPreference).label ??
-          (item as HolderPreference).normalizedAddress ??
-          'Standalone wallet'
-        : (item as DeliverySettings['combos'][number]).name;
-    const itemId = item.id;
-    const path = type === 'combo'
-      ? `/backend/api/v1/watchlist/combos/${itemId}/delivery`
-      : `/backend/api/v1/delivery/holders/${type}/${itemId}`;
-    return (
-      <li key={`${type}-${itemId}`}>
-        <span>{title}</span>
-        <label>
-          <input
-            type="checkbox"
-            aria-label={`Email alerts for ${title}`}
-            checked={item.emailEnabled}
-            disabled={busy || loading || !settings?.email.address}
-            onChange={(event) => void updatePreference(path, { emailEnabled: event.target.checked })}
-          />
-          Email
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            aria-label={`Telegram alerts for ${title}`}
-            checked={item.telegramEnabled}
-            disabled={busy || loading}
-            onChange={(event) => void updatePreference(path, { telegramEnabled: event.target.checked })}
-          />
-          Telegram
-        </label>
-      </li>
-    );
-  }
-
   return (
     <section className="delivery-settings panel" aria-busy={busy || loading}>
       <header className="catalog-section-heading">
         <div className="delivery-heading-copy">
           <h2>Alert delivery</h2>
-          <p>External delivery is separate for each holder and combo. In-app history stays on.</p>
+          <p>Configure and verify delivery destinations here, then choose channels on each saved alert.</p>
         </div>
         <button className="subtle-button" type="button" onClick={() => void load()} disabled={loading}>
           <RefreshCw size={14} /> Refresh
@@ -578,27 +504,6 @@ export function AlertDeliverySettings() {
                 </>
               )}
             </section>
-          </div>
-
-          <div className="delivery-channel-lists">
-            {settings.people.length > 0 && (
-              <section>
-                <h3>Private traders</h3>
-                <ul>{settings.people.map((person) => renderChannels('person', person))}</ul>
-              </section>
-            )}
-            {settings.wallets.length > 0 && (
-              <section>
-                <h3>Standalone wallets</h3>
-                <ul>{settings.wallets.map((wallet) => renderChannels('wallet', wallet))}</ul>
-              </section>
-            )}
-            {settings.combos.length > 0 && (
-              <section>
-                <h3>Combos</h3>
-                <ul>{settings.combos.map((combo) => renderChannels('combo', combo))}</ul>
-              </section>
-            )}
           </div>
 
         </>

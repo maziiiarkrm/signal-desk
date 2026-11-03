@@ -20,23 +20,6 @@ const settings = {
     canRemove: true,
   },
   telegram: { configured: true, linked: false },
-  people: [
-    {
-      id: 'person-1',
-      name: 'Ada grouping',
-      emailEnabled: false,
-      telegramEnabled: false,
-    },
-  ],
-  wallets: [],
-  combos: [
-    {
-      id: 'combo-1',
-      name: 'Two coins',
-      emailEnabled: true,
-      telegramEnabled: false,
-    },
-  ],
 };
 type TestSettings = Omit<typeof settings, 'email'> & {
   email: {
@@ -239,9 +222,9 @@ describe('AlertDeliverySettings', () => {
     expect(fetchMock.mock.calls.some(([url, init]) => String(url) === '/backend/api/v1/auth/email' && init?.method === 'DELETE')).toBe(true);
   });
 
-  it('updates independent holder settings and provides a private Telegram link', async () => {
+  it('keeps saved-alert delivery out of Settings and provides a private Telegram link', async () => {
     vi.stubGlobal('open', vi.fn(() => null));
-    const fetchMock = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (input: URL | RequestInfo) => {
       const url = String(input);
       if (url === '/backend/api/v1/delivery/preferences')
         return response({ data: settings });
@@ -250,20 +233,13 @@ describe('AlertDeliverySettings', () => {
         return response({ data: { csrfToken: 'csrf-delivery' } });
       if (url === '/backend/api/v1/telegram/link-challenges')
         return response({ data: { deepLink: 'https://t.me/AppBot?start=challenge', expiresAt: '2099-10-31T12:10:00.000Z' } }, 201);
-      if (url === '/backend/api/v1/delivery/holders/person/person-1' && init?.method === 'PATCH')
-        return response({ data: {} });
       return response({ data: {} });
     });
     vi.stubGlobal('fetch', fetchMock);
     render(<AlertDeliverySettings />);
-    const emailToggle = await screen.findByLabelText('Email alerts for Ada grouping');
-    fireEvent.click(emailToggle);
-    await screen.findByText('Delivery preferences updated.');
-    const patch = fetchMock.mock.calls.find(
-      ([url, init]) => String(url) === '/backend/api/v1/delivery/holders/person/person-1' && init?.method === 'PATCH',
-    );
-    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ emailEnabled: true });
-    expect(new Headers(patch?.[1]?.headers).get('x-csrf-token')).toBe('csrf-delivery');
+    expect(await screen.findByRole('heading', { name: 'Email alerts' })).toBeTruthy();
+    expect(screen.queryByLabelText('Email alerts for Ada grouping')).toBeNull();
+    expect(screen.queryByText('Two coins')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Telegram to link' }));
     const privateLink = await screen.findByRole('link', { name: /Open private bot chat/ });

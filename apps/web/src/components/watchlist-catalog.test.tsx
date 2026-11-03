@@ -1,18 +1,10 @@
 // @vitest-environment jsdom
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WatchlistCatalog } from './watchlist-catalog.js';
 
 const catalogUrl = '/backend/api/v1/watchlist/catalog';
-const csrfUrl = '/backend/api/v1/auth/csrf';
 
 function jsonResponse(payload: unknown, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -21,19 +13,11 @@ function jsonResponse(payload: unknown, status = 200) {
   });
 }
 
-function installFetch(catalog: unknown, monitoring: unknown[] = []) {
-  const fetchMock = vi.fn(
-    async (input: URL | RequestInfo, init?: RequestInit) => {
-      void init;
-      const url = String(input);
-      if (url === catalogUrl) return jsonResponse({ data: catalog });
-      if (url === '/backend/api/v1/watchlist/monitoring')
-        return jsonResponse({ data: monitoring });
-      if (url === csrfUrl)
-        return jsonResponse({ data: { csrfToken: 'csrf-test-token' } });
-      return jsonResponse({ data: {} }, 201);
-    },
-  );
+function installFetch(catalog: unknown) {
+  const fetchMock = vi.fn(async (input: URL | RequestInfo) => {
+    if (String(input) === catalogUrl) return jsonResponse({ data: catalog });
+    return jsonResponse({ error: { message: 'Unexpected request' } }, 404);
+  });
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
 }
@@ -44,157 +28,326 @@ afterEach(() => {
 });
 
 describe('WatchlistCatalog', () => {
-  it('submits a named standalone wallet with the explicitly selected network and CSRF token', async () => {
+  it('shows saved coins, trader wallets, standalone wallets, and disabled upcoming platforms', async () => {
     const fetchMock = installFetch({
-      people: [],
-      wallets: [],
-      coins: [],
-      legacyWallets: [],
-      existingEntries: [],
-    });
-    render(<WatchlistCatalog />);
-    await screen.findByText('No standalone wallets.');
-
-    const form = screen
-      .getByRole('heading', { name: 'Add a standalone wallet' })
-      .closest('form');
-    expect(form).not.toBeNull();
-    fireEvent.change(within(form!).getByLabelText('Chain'), {
-      target: { value: 'robinhood' },
-    });
-    fireEvent.change(within(form!).getByLabelText('Wallet address'), {
-      target: { value: `0x${'ab'.repeat(20)}` },
-    });
-    fireEvent.change(within(form!).getByLabelText('Wallet name'), {
-      target: { value: 'Cold wallet' },
-    });
-    fireEvent.click(within(form!).getByRole('button', { name: 'Add wallet' }));
-
-    await screen.findByText('Wallet added.');
-    const post = fetchMock.mock.calls.find(
-      ([url, init]) =>
-        String(url) === '/backend/api/v1/watchlist/wallets' &&
-        init?.method === 'POST',
-    );
-    expect(post).toBeDefined();
-    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
-      network: 'robinhood',
-      address: `0x${'ab'.repeat(20)}`,
-      label: 'Cold wallet',
-    });
-    expect(new Headers(post?.[1]?.headers).get('x-csrf-token')).toBe(
-      'csrf-test-token',
-    );
-  });
-
-  it('shows unresolved metadata as unknown rather than inventing a coin name', async () => {
-    installFetch({
-      people: [],
-      wallets: [],
+      people: [
+        {
+          id: 'trader-1',
+          name: 'Trader Alpha',
+          wallets: [
+            {
+              id: 'trader-wallet-1',
+              network: 'solana',
+              address: 'J2ySvQPeMx3HWz2vMN1jh4wBqjuNhyNXmvuaVc4tc9sN',
+              label: null,
+            },
+            {
+              id: 'trader-wallet-2',
+              network: 'robinhood',
+              address: '0xabcdefabcdefabcdefabcdefabcdefabcdefabcd',
+              label: null,
+            },
+          ],
+        },
+      ],
+      wallets: [
+        {
+          id: 'standalone-1',
+          network: 'robinhood',
+          address: '0x1234567890123456789012345678901234567890',
+          label: 'Cold wallet',
+        },
+        {
+          id: 'standalone-address-1',
+          network: 'solana',
+          address: '97qhCV59JDy4aXbuN4HoAqDweTQSWKAoTRwt6NN',
+          label: '97qhCV59JDy4aXbuN4HoAqDweTQSWKAoTRwt6NN',
+        },
+      ],
       coins: [
         {
           id: 'coin-1',
           network: 'solana',
           address: 'So11111111111111111111111111111111111111112',
-          alias: null,
-          metadataName: null,
-          metadataSymbol: null,
-          metadataSource: null,
-          metadataStatus: 'unresolved',
+          alias: 'My SOL',
+          metadataName: 'Wrapped SOL',
+          metadataSymbol: 'SOL',
+          metadataStatus: 'resolved',
         },
+      ],
+      legacyWallets: [
+        { id: 'legacy-wallet-1', subject: 'legacy-wallet-address', kind: 'wallet', label: 'Old wallet' },
+      ],
+      existingEntries: [
+        { id: 'legacy-profile-1', subject: 'old_handle', kind: 'fomo', label: null },
+      ],
+    });
+    const { container } = render(<WatchlistCatalog />);
+
+    expect(await screen.findByRole('heading', { name: 'Coins' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Coins/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('My SOL')).toBeTruthy();
+    expect(screen.getByText('SOL')).toBeTruthy();
+    expect(screen.getByText('So11111111111111111111111111111111111111112')).toBeTruthy();
+    expect(screen.queryByText('Token metadata resolved')).toBeNull();
+    const coinCard = screen.getByText('My SOL').closest('article');
+    expect(coinCard?.querySelector('.watchlist-coin-chain svg')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Traders/ }));
+    expect(screen.getByRole('heading', { name: 'Traders' })).toBeTruthy();
+    const traderCard = screen.getByText('Trader Alpha').closest('article');
+    expect(traderCard).not.toBeNull();
+    expect(within(traderCard!).getByText('Solana')).toBeTruthy();
+    expect(within(traderCard!).getByText('Robinhood Chain')).toBeTruthy();
+    expect(within(traderCard!).getByText('J2ySvQPeMx3HWz2vMN1jh4wBqjuNhyNXmvuaVc4tc9sN')).toBeTruthy();
+    expect(within(traderCard!).getByText('2 linked')).toBeTruthy();
+    expect(traderCard?.querySelectorAll('.watchlist-wallet-inline svg, .watchlist-wallet-inline img')).toHaveLength(2);
+    expect(screen.queryByText(/identity not verified/)).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Previously saved profiles' })).toBeTruthy();
+    expect(screen.getAllByText('old_handle')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /FOMO/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Trader Profile/ }));
+    expect(screen.getByText('FOMO and Pump.fun are coming to Watchlist')).toBeTruthy();
+    const fomo = screen.getByRole('button', { name: /FOMO/ }) as HTMLButtonElement;
+    const pumpfun = screen.getByRole('button', { name: /Pump\.fun/ }) as HTMLButtonElement;
+    expect(fomo.disabled).toBe(true);
+    expect(pumpfun.disabled).toBe(true);
+    expect(screen.getAllByText('Soon')).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('button', { name: /Wallets/ }));
+    expect(screen.getByRole('heading', { name: 'Standalone wallets' })).toBeTruthy();
+    expect(screen.getByText('Cold wallet')).toBeTruthy();
+    expect(screen.getByText('Old wallet')).toBeTruthy();
+    const addressLabel = container.querySelector('b[title="97qhCV59JDy4aXbuN4HoAqDweTQSWKAoTRwt6NN"]');
+    expect(addressLabel).not.toBeNull();
+    const standaloneAddressCard = addressLabel!.closest('article');
+    expect(standaloneAddressCard?.querySelector('.watchlist-wallet-chain-column svg')).not.toBeNull();
+    expect(standaloneAddressCard?.querySelector('code')).toBeNull();
+    expect(container.querySelectorAll('form')).toHaveLength(0);
+    expect(container.querySelector('[aria-label^="New name for"]')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(catalogUrl);
+  });
+
+  it('shows useful empty states when nothing has been saved', async () => {
+    installFetch({
+      people: [],
+      wallets: [],
+      coins: [],
+      legacyWallets: [],
+      existingEntries: [],
+    });
+    render(<WatchlistCatalog />);
+
+    expect(await screen.findByText('No coins saved yet. Add one from Lookup.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Traders/ }));
+    expect(screen.getByText('No Traders saved yet. Create one by name or add a wallet to a Trader from Lookup.')).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: /Soon/ })).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: /Trader Profile/ }));
+    expect(screen.getByText('FOMO and Pump.fun are coming to Watchlist')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: /Soon/ })).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: /Wallets/ }));
+    expect(screen.getByText('No standalone wallets saved yet.')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: /Coins|Traders|Wallets|Trader Profile/ })).toHaveLength(4);
+  });
+
+  it('shows a retry action when the read-only catalog cannot load', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ error: { message: 'Sign in required.' } }, 401));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<WatchlistCatalog />);
+
+    expect(await screen.findByText('Sign in required.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('searches coins and Traders by name, and wallets by address with chain filters', async () => {
+    installFetch({
+      people: [
+        { id: 'trader-a', name: 'Alpha Trader', wallets: [] },
+        { id: 'trader-b', name: 'Beta Trader', wallets: [] },
+      ],
+      wallets: [
+        { id: 'wallet-sol', network: 'solana', address: 'SolanaAddress111111111111111111111111111', label: 'Sol wallet' },
+        { id: 'wallet-rh', network: 'robinhood', address: '0xfeed00000000000000000000000000000000beef', label: 'EVM wallet' },
+      ],
+      coins: [
+        { id: 'coin-sol', network: 'solana', address: 'SolMint11111111111111111111111111111111', alias: 'Copper', metadataName: 'Copper Coin', metadataSymbol: 'COP', metadataStatus: 'resolved' },
+        { id: 'coin-rh', network: 'robinhood', address: '0xabcd00000000000000000000000000000000abcd', alias: 'Silver', metadataName: 'Silver Coin', metadataSymbol: 'SLV', metadataStatus: 'resolved' },
       ],
       legacyWallets: [],
       existingEntries: [],
     });
     render(<WatchlistCatalog />);
 
-    expect(await screen.findByText('Metadata unresolved')).toBeTruthy();
-    expect(screen.getByText('Token metadata unavailable')).toBeTruthy();
-    expect(screen.getByText('So111111…111112')).toBeTruthy();
-  });
-
-  it('shows provider status and the last successful check without implying live coverage', async () => {
-    installFetch(
-      {
-        people: [],
-        wallets: [],
-        coins: [],
-        legacyWallets: [],
-        existingEntries: [],
-      },
-      [
-        {
-          network: 'solana',
-          provider: 'helius',
-          status: 'degraded',
-          capabilities: { holdings: 'supported', trades: 'partial' },
-          walletCount: 1,
-          coinCount: 2,
-          lastSuccessfulSyncAt: '2026-10-30T11:59:00.000Z',
-        },
-      ],
-    );
-    render(<WatchlistCatalog />);
-
-    const monitoring = await screen.findByLabelText('Chain monitoring status');
-    expect(within(monitoring).getByText('degraded')).toBeTruthy();
-    expect(
-      within(monitoring).getByText('1 wallets · 2 coins · helius'),
-    ).toBeTruthy();
-    expect(
-      within(monitoring).getByText(/Holdings: supported · swaps: partial/),
-    ).toBeTruthy();
-    expect(within(monitoring).getByText(/Last successful check:/)).toBeTruthy();
-  });
-
-  it('requires explicit chain confirmation and a new label when converting a legacy wallet', async () => {
-    const fetchMock = installFetch({
-      people: [],
-      wallets: [],
-      coins: [],
-      legacyWallets: [
-        {
-          id: 'legacy-1',
-          subject: `0x${'cd'.repeat(20)}`,
-          kind: 'wallet',
-          label: 'Old label',
-        },
-      ],
-      existingEntries: [],
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Search coins by name' }), {
+      target: { value: 'copper' },
     });
-    render(<WatchlistCatalog />);
-    const button = await screen.findByRole('button', {
-      name: 'Convert wallet',
-    });
-    expect((button as HTMLButtonElement).disabled).toBe(true);
-
-    const card = button.closest('article');
-    fireEvent.change(within(card!).getByLabelText('Chain'), {
+    expect(screen.getByText('Copper')).toBeTruthy();
+    expect(screen.queryByText('Silver')).toBeNull();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter coins by chain' }), {
       target: { value: 'robinhood' },
     });
-    fireEvent.change(within(card!).getByLabelText(/New name for/), {
-      target: { value: 'Confirmed old wallet' },
-    });
-    fireEvent.click(button);
+    expect(screen.getByText('No coins match these filters.')).toBeTruthy();
 
-    await waitFor(() => {
-      expect(
-        fetchMock.mock.calls.some(
-          ([url, init]) =>
-            String(url) ===
-              '/backend/api/v1/watchlist/legacy-wallets/legacy-1/convert' &&
-            init?.method === 'POST',
-        ),
-      ).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /Traders/ }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Traders by name' }), {
+      target: { value: 'beta' },
     });
-    const post = fetchMock.mock.calls.find(
-      ([url, init]) =>
-        String(url).includes('/legacy-wallets/legacy-1/convert') &&
-        init?.method === 'POST',
-    );
-    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
-      network: 'robinhood',
-      label: 'Confirmed old wallet',
+    expect(screen.getByText('Beta Trader')).toBeTruthy();
+    expect(screen.queryByText('Alpha Trader')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Wallets/ }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search wallets by address' }), {
+      target: { value: 'feed' },
     });
+    expect(screen.getByText('EVM wallet')).toBeTruthy();
+    expect(screen.queryByText('Sol wallet')).toBeNull();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter wallets by chain' }), {
+      target: { value: 'solana' },
+    });
+    expect(screen.getByText('No wallets match these filters.')).toBeTruthy();
+  });
+
+  it('lets owners rename Traders and delete saved items', async () => {
+    const catalog = {
+      people: [{
+        id: 'trader-1',
+        name: 'Trader Alpha',
+        wallets: [{
+          id: 'trader-wallet-1',
+          network: 'solana',
+          address: 'J2ySvQPeMx3HWz2vMN1jh4wBqjuNhyNXmvuaVc4tc9sN',
+          label: null,
+        }],
+      }],
+      wallets: [{
+        id: 'standalone-1',
+        network: 'robinhood',
+        address: '0x1234567890123456789012345678901234567890',
+        label: 'Cold wallet',
+      }],
+      coins: [{
+        id: 'coin-1', network: 'solana', address: 'So11111111111111111111111111111111111111112',
+        alias: 'My SOL', metadataName: 'Wrapped SOL', metadataSymbol: 'SOL', metadataStatus: 'resolved',
+      }],
+      legacyWallets: [{ id: 'legacy-wallet-1', subject: 'legacy-wallet-address', kind: 'wallet', label: 'Old wallet' }],
+      existingEntries: [{ id: 'legacy-profile-1', subject: 'old_handle', kind: 'fomo', label: null }],
+    };
+    const changes: Array<{ url: string; method: string; body?: unknown }> = [];
+    const fetchMock = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      if (url === catalogUrl) return jsonResponse({ data: catalog });
+      if (url === '/backend/api/v1/auth/csrf')
+        return jsonResponse({ data: { csrfToken: 'watchlist-csrf' } });
+      if (init?.method === 'PATCH' || init?.method === 'DELETE') {
+        changes.push({
+          url,
+          method: init.method,
+          ...(init.body === undefined ? {} : { body: JSON.parse(String(init.body)) }),
+        });
+        return init.method === 'DELETE' ? new Response(null, { status: 204 }) : jsonResponse({ data: {} });
+      }
+      return jsonResponse({ error: { message: 'Unexpected request' } }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { container } = render(<WatchlistCatalog />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Traders/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Change name' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'New name for Trader Alpha' }), {
+      target: { value: 'Renamed Trader' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }));
+    await screen.findByText('Trader name updated.');
+    expect(changes[0]).toEqual({
+      url: '/backend/api/v1/watchlist/people/trader-1',
+      method: 'PATCH',
+      body: { name: 'Renamed Trader' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete trader' }));
+    const traderDelete = screen.getByRole('group', { name: 'Confirm delete trader' });
+    fireEvent.click(within(traderDelete).getByRole('button', { name: 'Confirm delete' }));
+    await screen.findByText('Trader removed. Its wallets are now standalone.');
+    expect(changes[1]).toEqual({
+      url: '/backend/api/v1/watchlist/people/trader-1',
+      method: 'DELETE',
+      body: {
+        walletLabels: {
+          'trader-wallet-1': 'J2ySvQPeMx3HWz2vMN1jh4wBqjuNhyNXmvuaVc4tc9sN',
+        },
+      },
+    });
+
+    const traderCard = screen.getByText('Trader Alpha').closest('article')!;
+    fireEvent.click(within(traderCard).getAllByRole('button', { name: 'Delete wallet' })[0]!);
+    fireEvent.click(within(traderCard).getByRole('button', { name: 'Confirm delete' }));
+    await screen.findByText('Wallet removed from your watchlist.');
+    expect(changes[2]).toMatchObject({ url: '/backend/api/v1/watchlist/wallets/trader-wallet-1', method: 'DELETE' });
+
+    fireEvent.click(screen.getByRole('button', { name: /Coins/ }));
+    const coinCard = screen.getByText('My SOL').closest('article')!;
+    fireEvent.click(within(coinCard).getByRole('button', { name: 'Delete coin' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Confirm delete coin' })).getByRole('button', { name: 'Confirm delete' }));
+    await screen.findByText('Coin removed from your watchlist.');
+    expect(changes[3]).toMatchObject({ url: '/backend/api/v1/watchlist/coins/coin-1', method: 'DELETE' });
+
+    fireEvent.click(screen.getByRole('button', { name: /Wallets/ }));
+    const standaloneCard = screen.getByText('Cold wallet').closest('article')!;
+    fireEvent.click(within(standaloneCard).getByRole('button', { name: 'Delete wallet' }));
+    fireEvent.click(within(standaloneCard).getByRole('button', { name: 'Confirm delete' }));
+    await screen.findByText('Wallet removed from your watchlist.');
+    expect(changes[4]).toMatchObject({ url: '/backend/api/v1/watchlist/wallets/standalone-1', method: 'DELETE' });
+
+    const legacyWalletCard = screen.getByText('Old wallet').closest('article')!;
+    fireEvent.click(within(legacyWalletCard).getByRole('button', { name: 'Delete wallet' }));
+    fireEvent.click(within(legacyWalletCard).getByRole('button', { name: 'Confirm delete' }));
+    await screen.findByText('Wallet removed from your watchlist.');
+    expect(changes[5]).toMatchObject({ url: '/backend/api/v1/watchlist/legacy-wallet-1', method: 'DELETE' });
+
+    fireEvent.click(screen.getByRole('button', { name: /Traders/ }));
+    const legacyProfileAddress = container.querySelector('[title="old_handle"]');
+    expect(legacyProfileAddress).not.toBeNull();
+    const legacyProfileCard = legacyProfileAddress!.closest('article')!;
+    fireEvent.click(within(legacyProfileCard).getByRole('button', { name: 'Delete profile' }));
+    fireEvent.click(within(legacyProfileCard).getByRole('button', { name: 'Confirm delete' }));
+    await screen.findByText('Profile removed from your watchlist.');
+    expect(changes[6]).toMatchObject({ url: '/backend/api/v1/watchlist/legacy-profile-1', method: 'DELETE' });
+  });
+
+  it('creates a Trader using only a required name', async () => {
+    const catalog = {
+      people: [] as Array<{ id: string; name: string; wallets: unknown[] }>,
+      wallets: [],
+      coins: [],
+      legacyWallets: [],
+      existingEntries: [],
+    };
+    let createdBody: Record<string, unknown> | null = null;
+    const fetchMock = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      if (url === catalogUrl) return jsonResponse({ data: catalog });
+      if (url === '/backend/api/v1/auth/csrf')
+        return jsonResponse({ data: { csrfToken: 'watchlist-csrf' } });
+      if (url === '/backend/api/v1/watchlist/people' && init?.method === 'POST') {
+        createdBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        catalog.people.push({ id: 'trader-created', name: String(createdBody.name), wallets: [] });
+        return jsonResponse({ data: {} }, 201);
+      }
+      return jsonResponse({ error: { message: 'Unexpected request' } }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<WatchlistCatalog />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /Traders/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Trader' }));
+    const nameInput = screen.getByRole('textbox', { name: 'New Trader name' }) as HTMLInputElement;
+    expect(nameInput.required).toBe(true);
+    fireEvent.change(nameInput, { target: { value: 'Solo Trader' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Trader' }));
+
+    expect(await screen.findByText('Trader added.')).toBeTruthy();
+    expect(screen.getByText('Solo Trader')).toBeTruthy();
+    expect(createdBody).toEqual({ name: 'Solo Trader' });
   });
 });

@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import React from 'react';
-import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   ArrowRight,
   Activity,
@@ -23,10 +23,10 @@ import {
 } from 'lucide-react';
 import { ProviderStatus } from './provider-status';
 import { WatchlistCatalog } from './watchlist-catalog';
-import { ComboWatchlists } from './combo-watchlists';
 import { AlertDeliverySettings } from './alert-delivery-settings';
 import { WalletExplorerDataState } from './wallet-explorer-data-state';
 import { AlertsInbox } from './alerts-inbox';
+import { RobinhoodChainLogo, SolLogo } from './network-logos';
 
 type Section =
   | 'discover'
@@ -84,8 +84,7 @@ const sections: Record<
   watchlist: {
     title: 'Watchlist',
     subtitle: 'Your saved research',
-    description:
-      'Keep public trader profiles and wallet addresses together for ongoing research.',
+    description: 'Review saved coins, Traders, and standalone wallets. FOMO and Pump.fun profile tracking is coming soon.',
     placeholder: 'Search your watchlist',
   },
   settings: {
@@ -678,6 +677,15 @@ export function ResearchWorkspace({
                         {searchError}
                       </p>
                     )}
+                    {identifier &&
+                      search.trim() === identifier &&
+                      resource.status === 'ready' && (
+                        <SaveResearchButton
+                          subject={identifier}
+                          kind="wallet"
+                          initialChain={selectedWalletChain}
+                        />
+                      )}
                   </div>
                 ) : (
                   <>
@@ -709,10 +717,7 @@ export function ResearchWorkspace({
                 />
               )}
               {section === 'watchlist' ? (
-                <>
-                  <WatchlistCatalog />
-                  <ComboWatchlists />
-                </>
+                <WatchlistCatalog />
               ) : section === 'alerts' ? (
                 <AlertsInbox />
               ) : section === 'discover' ? null : (
@@ -734,9 +739,6 @@ export function ResearchWorkspace({
                     </Link>
                   </section>
                 )
-              )}
-              {section === 'wallet' && identifier && (
-                <SaveResearchButton subject={identifier} kind="wallet" initialChain={selectedWalletChain} />
               )}
               {section === 'discover' ? (
                 <div className="lookup-guidance">
@@ -939,6 +941,7 @@ function AccountPanel() {
       if (!response.ok) throw new Error('Could not sign out. Please try again.');
       setAccount(null);
       setMessage('Signed out.');
+      window.dispatchEvent(new Event('signaldesk:signed-out'));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Could not sign out.');
     } finally {
@@ -1292,43 +1295,6 @@ function ProviderRecord({ row, index = 0 }: { row: Record<string, unknown>; inde
   );
 }
 
-function RobinhoodChainLogo({ size = 20 }: { size?: number }) {
-  return (
-    <img
-      className="robinhood-chain-logo"
-      src="/robinhood-chain-avatar.jpg"
-      alt=""
-      width={size}
-      height={size}
-    />
-  );
-}
-
-function SolLogo({ size = 20 }: { size?: number }) {
-  const gradientId = useId().replaceAll(':', '');
-  return (
-    <svg width={size} height={size} viewBox="0 0 256 256" fill="none" aria-hidden="true">
-      <defs>
-        <linearGradient id={`${gradientId}-sol-top`} x1="8" y1="58" x2="248" y2="58" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#6295ED" />
-          <stop offset="1" stopColor="#14F195" />
-        </linearGradient>
-        <linearGradient id={`${gradientId}-sol-middle`} x1="8" y1="112" x2="248" y2="112" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#9945FF" />
-          <stop offset="1" stopColor="#14F195" />
-        </linearGradient>
-        <linearGradient id={`${gradientId}-sol-bottom`} x1="8" y1="200" x2="248" y2="200" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#9945FF" />
-          <stop offset="1" stopColor="#6295ED" />
-        </linearGradient>
-      </defs>
-      <path d="M48 60h174c5 0 7.5 5.9 4 9.4L201 94H27c-5 0-7.5-5.9-4-9.4L48 60Z" fill={`url(#${gradientId}-sol-top)`} />
-      <path d="M27 112h174l25 24.6c3.5 3.5 1 9.4-4 9.4H48l-25-24.6c-3.5-3.5-1-9.4 4-9.4Z" fill={`url(#${gradientId}-sol-middle)`} />
-      <path d="M48 164h174c5 0 7.5 5.9 4 9.4L201 198H27c-5 0-7.5-5.9-4-9.4L48 164Z" fill={`url(#${gradientId}-sol-bottom)`} />
-    </svg>
-  );
-}
-
 function SaveResearchButton({
   subject,
   kind,
@@ -1343,7 +1309,11 @@ function SaveResearchButton({
   const [walletSaveView, setWalletSaveView] = useState<'choices' | 'traders' | 'create'>('choices');
   const [traders, setTraders] = useState<Array<{ id: string; name: string; walletCount: number }>>([]);
   const [tradersLoading, setTradersLoading] = useState(false);
+  const [traderFilter, setTraderFilter] = useState('');
   const [traderName, setTraderName] = useState('');
+  const filteredTraders = traders.filter((trader) =>
+    trader.name.toLowerCase().includes(traderFilter.trim().toLowerCase()),
+  );
   const chain: 'svm' | 'evm' =
     initialChain ?? (subject.startsWith('0x') ? 'evm' : 'svm');
 
@@ -1374,6 +1344,7 @@ function SaveResearchButton({
   async function loadTraders() {
     setWalletSaveView('traders');
     setTradersLoading(true);
+    setTraderFilter('');
     setErrorMessage('');
     try {
       const response = await fetch('/backend/api/v1/watchlist/catalog');
@@ -1521,13 +1492,25 @@ function SaveResearchButton({
               <p>Select an existing Trader or create a new one.</p>
             </div>
           </div>
+          {!tradersLoading && traders.length > 0 && (
+            <label className="wallet-save-trader-search">
+              <Search size={15} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Search saved Traders"
+                placeholder="Search by Trader name…"
+                value={traderFilter}
+                onChange={(event) => setTraderFilter(event.target.value)}
+              />
+            </label>
+          )}
           {tradersLoading ? (
             <div className="wallet-save-loading" role="status">Loading your Traders…</div>
           ) : (
             <>
-              {traders.length > 0 ? (
+              {filteredTraders.length > 0 ? (
                 <div className="wallet-save-trader-list" aria-label="Saved Traders">
-                  {traders.map((trader) => (
+                  {filteredTraders.map((trader) => (
                     <button
                       key={trader.id}
                       type="button"
@@ -1552,10 +1535,15 @@ function SaveResearchButton({
                     </button>
                   ))}
                 </div>
-              ) : (
+              ) : traders.length === 0 ? (
                 <div className="wallet-save-empty-traders">
                   <span className="wallet-save-empty-icon"><UserRound size={17} /></span>
                   <div><strong>No Traders yet</strong><small>Create one to keep this wallet organized.</small></div>
+                </div>
+              ) : (
+                <div className="wallet-save-empty-traders">
+                  <span className="wallet-save-empty-icon"><Search size={16} /></span>
+                  <div><strong>No matching Traders</strong><small>Try another name or create a new Trader.</small></div>
                 </div>
               )}
               <button
@@ -1577,7 +1565,7 @@ function SaveResearchButton({
           onSubmit={(event) => {
             event.preventDefault();
             void saveWallet('/backend/api/v1/watchlist/people', {
-              ...(traderName.trim() ? { name: traderName.trim() } : {}),
+              name: traderName.trim(),
               wallet,
             });
           }}
@@ -1596,15 +1584,16 @@ function SaveResearchButton({
               <p>This wallet will be added as their first address.</p>
             </div>
           </div>
-          <label htmlFor="lookup-new-trader-name">Trader name <span>Optional</span></label>
+          <label htmlFor="lookup-new-trader-name">Trader name</label>
           <input
             id="lookup-new-trader-name"
             className="wallet-label-input"
             type="text"
-            placeholder="Defaults to wallet address"
+            placeholder="Enter a name for this Trader"
             value={traderName}
             onChange={(event) => setTraderName(event.target.value)}
             maxLength={64}
+            required
             disabled={status === 'saving'}
           />
           <div className="wallet-save-form-actions">

@@ -1,11 +1,12 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import AppSidebar from '../components/app-sidebar';
+import { DashboardAuthGate } from '../components/dashboard-auth-gate';
 
 export const metadata: Metadata = {
-  title: 'SignalDesk',
+  title: 'SignalDesk — On-chain Signal Workspace',
   description:
-    'Research public trader identities, wallets, and on-chain activity.',
+    'Build a private on-chain research workspace for Solana and Robinhood Chain wallets, coins, Pump.fun profiles, and FOMO trader context. Create freshness-aware alerts around what you choose to watch.',
 };
 
 export default function RootLayout({
@@ -14,10 +15,12 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body>
-        <div className="app-shell">
-          <AppSidebar />
-          {children}
-        </div>
+        <DashboardAuthGate>
+          <div className="app-shell">
+            <AppSidebar />
+            {children}
+          </div>
+        </DashboardAuthGate>
       </body>
     </html>
   );

@@ -41,6 +41,7 @@ describe('unified research lookup', () => {
     expect(screen.getByRole('button', { name: /^Solana/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Robinhood Chain/ })).toBeTruthy();
     expect(screen.getByRole('textbox', { name: 'Paste Solana wallet address' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Save wallet to watchlist' })).toBeNull();
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Paste Solana wallet address' }), {
       target: { value: 'not-a-wallet' },
@@ -170,6 +171,13 @@ describe('unified research lookup', () => {
 
     expect(await screen.findByText('3 SOL')).toBeTruthy();
     expect(screen.getByText('Solana', { selector: '.wallet-save-chain' }).tagName).toBe('SPAN');
+    const lookupCard = document.querySelector('.discover-search-card');
+    const saveCard = document.querySelector('.wallet-save-card');
+    const walletDetails = document.querySelector('.wallet-explorer-results');
+    const walletAddressForm = lookupCard?.querySelector('.discover-search-form');
+    expect(lookupCard?.contains(saveCard)).toBe(true);
+    expect(walletAddressForm?.nextElementSibling).toBe(saveCard);
+    expect(lookupCard?.nextElementSibling).toBe(walletDetails);
     expect(screen.queryByRole('button', { name: /EVM · Robinhood Chain/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Trader profile' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Wallet address' }).getAttribute('aria-pressed')).toBe('true');
@@ -340,7 +348,10 @@ describe('unified research lookup', () => {
           } }),
         };
       if (url === '/backend/api/v1/watchlist/catalog')
-        return { ok: true, json: async () => ({ data: { people: [{ id: 'trader-1', name: 'My Trader' }] } }) };
+        return { ok: true, json: async () => ({ data: { people: [
+          { id: 'trader-1', name: 'My Trader', wallets: [] },
+          { id: 'trader-2', name: 'Another Trader', wallets: [{ id: 'wallet-2' }] },
+        ] } }) };
       if (url === '/backend/api/v1/auth/csrf')
         return { ok: true, json: async () => ({ data: { csrfToken: 'test-csrf' } }) };
       if (url === '/backend/api/v1/watchlist/people' && init?.method === 'POST') {
@@ -354,7 +365,10 @@ describe('unified research lookup', () => {
 
     expect(screen.queryByRole('textbox', { name: /trader name/i })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: /Add to a Trader/ }));
+    const traderSearch = await screen.findByRole('searchbox', { name: 'Search saved Traders' });
+    fireEvent.change(traderSearch, { target: { value: 'my trader' } });
     expect(await screen.findByRole('button', { name: /My Trader/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Another Trader/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /My Trader/ }));
 
     expect(await screen.findByRole('status')).toBeTruthy();
@@ -391,7 +405,11 @@ describe('unified research lookup', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /Add to a Trader/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Create a new Trader' }));
-    fireEvent.change(screen.getByRole('textbox', { name: /Trader name/ }), {
+    const traderNameInput = screen.getByRole('textbox', { name: 'Trader name' }) as HTMLInputElement;
+    expect(traderNameInput.required).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /Create Trader & Add Wallet/ }));
+    expect(savedBody).toBeNull();
+    fireEvent.change(traderNameInput, {
       target: { value: 'Fresh Trader' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Create Trader & Add Wallet/ }));

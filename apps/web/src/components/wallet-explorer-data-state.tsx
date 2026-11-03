@@ -82,18 +82,6 @@ function parseExplorerData(payload: unknown): ExplorerData | null {
   return data as unknown as ExplorerData;
 }
 
-function networkLabel(network: ExplorerData['network']) {
-  return network === 'solana' ? 'Solana' : 'Robinhood Chain';
-}
-
-function statusClass(status: ExplorerData['status']) {
-  return status === 'available'
-    ? 'monitoring-live'
-    : status === 'partial'
-      ? 'monitoring-degraded'
-      : 'monitoring-unconfigured';
-}
-
 function formatUsd(value: number | null) {
   if (value === null || !Number.isFinite(value)) return 'Unpriced';
   const digits = value === 0 ? 2 : value < 0.01 ? 8 : value < 1 ? 4 : 2;
@@ -156,17 +144,7 @@ export function WalletExplorerDataState({ state }: { state: RequestState }) {
     );
 
   return (
-    <section className="wallet-explorer-results" aria-label={`${networkLabel(data.network)} wallet details`}>
-      <header className="wallet-explorer-heading">
-        <div>
-          <h2>{networkLabel(data.network)} wallet</h2>
-          <code>{data.address}</code>
-        </div>
-        <span className={`monitoring-status ${statusClass(data.status)}`}>
-          {data.status}
-        </span>
-      </header>
-      <p className="catalog-private-note">Source: {data.provider} · checked {new Date(data.observedAt).toLocaleString()}</p>
+    <section className="wallet-explorer-results" aria-label="Wallet balances and activity">
       <div className="wallet-explorer-summary">
         <article className="panel">
           <small>Known wallet value · {data.valuation.status}</small>

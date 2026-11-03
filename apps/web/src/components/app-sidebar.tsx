@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 
 const navItems = [
-  { href: '/',          icon: LayoutDashboard, label: 'Overview'       },
+  { href: '/',          icon: LayoutDashboard, label: 'Home'           },
   { href: '/discover',  icon: Compass,          label: 'Lookup'         },
   { href: '/watchlist', icon: ShieldCheck,      label: 'Watchlist'      },
   { href: '/alerts',    icon: Bell,             label: 'Alerts'         },
