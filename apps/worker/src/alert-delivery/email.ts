@@ -43,12 +43,17 @@ type GmailTransportFactory = (options: GmailTransportOptions) => GmailTransport;
 
 type EmailConfiguration =
   | { provider: 'http'; endpoint: string; token: string; from: string }
+  | { provider: 'resend'; token: string; from: string }
   | { provider: 'gmail'; user: string; appPassword: string; from: string };
 
 function getConfiguration(): EmailConfiguration | null {
   const provider = process.env.EMAIL_DELIVERY_PROVIDER?.trim().toLowerCase();
   const from = process.env.EMAIL_FROM_ADDRESS?.trim();
   if (!from) return null;
+
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  if (provider === 'resend' || (!provider && resendKey))
+    return resendKey ? { provider: 'resend', token: resendKey, from } : null;
 
   const gmailUser = process.env.GMAIL_USER?.trim();
   const gmailAppPassword = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, '');
@@ -85,6 +90,46 @@ const providerResponseSchema = z
   })
   .passthrough();
 
+async function sendResendEmail(config: Extract<EmailConfiguration, { provider: 'resend' }>, input: EmailSenderInput, fetcher: typeof fetch): Promise<EmailSendResult> {
+  const rendered = renderEmail(input.payload);
+  // Hash the logical outbox key to meet Resend's 256-character limit while
+  // preserving a stable identity across retries and ambiguous network failures.
+  const idempotencyKey = `signaldesk-${createHash('sha256').update(input.idempotencyKey).digest('hex')}`;
+  let response: Response;
+  try {
+    response = await fetcher('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${config.token}`, 'content-type': 'application/json', 'idempotency-key': idempotencyKey },
+      body: JSON.stringify({ from: config.from, to: [input.to], ...rendered }),
+      redirect: 'error', signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw new EmailDeliveryError('Resend could not be reached. The delivery will be retried with the same idempotency key.', 'RESEND_UNREACHABLE', true);
+  }
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const parsed = z.object({ name: z.string().optional(), message: z.string().optional() }).safeParse(body);
+    const name = parsed.success ? parsed.data.name : undefined;
+    const message = parsed.success ? parsed.data.message?.toLowerCase() ?? '' : '';
+    if (response.status === 401)
+      throw new EmailDeliveryError('Resend rejected the API key. Check RESEND_API_KEY.', 'RESEND_AUTH_REJECTED', false);
+    if (response.status === 403 && message.includes('only send testing emails'))
+      throw new EmailDeliveryError('Resend’s test sender can email only your Resend account address. Verify a sending domain to email other recipients.', 'RESEND_TEST_RECIPIENT_REJECTED', false);
+    if (response.status === 403 && message.includes('not verified'))
+      throw new EmailDeliveryError('Verify your sending domain in Resend and use an EMAIL_FROM_ADDRESS on that domain.', 'RESEND_SENDER_NOT_VERIFIED', false);
+    if (response.status === 409 && name === 'invalid_idempotent_request')
+      throw new EmailDeliveryError('Resend rejected a changed payload for an existing delivery. The email was not automatically resent.', 'RESEND_IDEMPOTENCY_CONFLICT', false);
+    if (response.status === 429 && ['daily_quota_exceeded', 'monthly_quota_exceeded'].includes(name ?? ''))
+      throw new EmailDeliveryError('Resend’s email quota has been reached. Check account usage before requesting another email.', 'RESEND_QUOTA_EXCEEDED', false);
+    const retryable = response.status === 429 || response.status >= 500 || (response.status === 409 && ['concurrent_idempotent_requests', 'resource_locked'].includes(name ?? ''));
+    throw new EmailDeliveryError(retryable ? 'Resend is temporarily unavailable. Delivery will be retried.' : 'Resend rejected the email. Check your key permissions, sender domain, and recipient.', retryable ? 'RESEND_UNAVAILABLE' : 'RESEND_REJECTED', retryable);
+  }
+  const parsed = z.object({ id: z.string().min(1).max(191) }).safeParse(body);
+  if (!parsed.success)
+    throw new EmailDeliveryError('Resend accepted the request but did not return a valid message ID. Delivery will be checked by retrying the same request.', 'RESEND_RESPONSE_INVALID', true);
+  return { providerMessageId: parsed.data.id };
+}
+
 export async function sendEmail(
   input: EmailSenderInput,
   fetcher: typeof fetch = fetch,
@@ -97,6 +142,7 @@ export async function sendEmail(
       'EMAIL_UNCONFIGURED',
       false,
   );
+  if (config.provider === 'resend') return sendResendEmail(config, input, fetcher);
   const rendered = renderEmail(input.payload);
   if (config.provider === 'gmail') {
     const transport = gmailTransportFactory({

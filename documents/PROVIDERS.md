@@ -209,7 +209,47 @@ ALERT_DELIVERY_ENABLED=true
 The flag alone is not enough: configure a sender/bot, complete user setup in
 Settings, and select notification channels on saved alerts.
 
-### Gmail
+### Resend (recommended for Railway)
+
+Railway Free, Trial, and Hobby plans block outbound SMTP. Resend uses HTTPS,
+so it works without upgrading to an SMTP-capable plan.
+
+Create a sending API key at [resend.com/api-keys](https://resend.com/api-keys).
+Set these variables on **both the API and worker**:
+
+```env
+EMAIL_DELIVERY_PROVIDER=resend
+RESEND_API_KEY=your-private-resend-key
+EMAIL_FROM_ADDRESS=SignalDesk <onboarding@resend.dev>
+ALERT_DELIVERY_ENABLED=true
+```
+
+`onboarding@resend.dev` is a **test sender**: it can email only the address
+associated with your Resend account. Use that address as your SignalDesk
+contact email when testing. To send to other users, verify a domain you own
+in Resend and change `EMAIL_FROM_ADDRESS` to an address on that domain, such
+as `SignalDesk <alerts@your-domain.com>`. Do not use a Gmail address as the
+Resend sender.
+
+Keep the key server-side; it does not belong on the web service. No generic
+`EMAIL_DELIVERY_ENDPOINT` or `EMAIL_DELIVERY_TOKEN` is needed for Resend.
+Restart/redeploy the API and worker after setting the variables. In Settings,
+click **Send verification code**; a successfully queued request exposes the
+verification input, and the worker sends the email.
+
+The adapter posts to `https://api.resend.com/emails`, includes HTML and text,
+and records Resend's returned email ID. Retries keep the same hashed
+idempotency key and payload; Resend retains those keys for 24 hours. Key,
+domain, test-recipient, quota, and payload conflicts are reported as safe
+error codes in delivery history/logs. No account upgrade is performed
+automatically. Configured credentials do not prove the provider accepts a
+sender or recipient; check Resend's email dashboard for live delivery.
+
+With no explicit provider, a configured Resend key is preferred before Gmail
+or the generic HTTP gateway. An explicitly selected provider never silently
+falls back to another sender.
+
+### Gmail (local development or SMTP-enabled hosting)
 
 1. Enable 2-Step Verification on the sending Google account.
 2. Create a **Google App Password**.
@@ -223,7 +263,8 @@ EMAIL_FROM_ADDRESS=sender@example.com
 ```
 
 Use the App Password, not the Google account password. Mail is sent through
-`smtp.gmail.com` over TLS.
+`smtp.gmail.com` over TLS. This option requires Railway Pro or above when
+hosted on Railway; it does not work on Trial or Hobby.
 
 Users add a contact address in Settings and enter the emailed eight-digit
 verification code. It expires after ten minutes; five incorrect attempts
@@ -323,6 +364,9 @@ Lookup or worker health and actual received events.
 | X sign-in fails or loses state | Exact registered callback, OAuth 2.0 client credentials, and matching `127.0.0.1` browser/callback hosts. |
 | Trader search says the key is missing | Set `PUMPFOMO_API_KEY`, not a PumpDev key; restart the API. |
 | Provider denies access | Required scopes, active key, credit balance, and current plan. |
+| Resend rejects a test recipient | With `onboarding@resend.dev`, use your Resend account email; verify a sending domain for other recipients. |
+| Resend rejects the sender | Use an address on a domain verified in your Resend account, not a Gmail address. |
+| Gmail works locally but not on Railway | Free/Trial/Hobby block SMTP; configure Resend's HTTPS provider instead. |
 | Worker reports missing credentials | Both internal tokens, `API_INTERNAL_URL`, and the relevant job/provider settings. |
 | Alert matches but no notification arrives | Selected channels, delivery flag, sender/bot configuration, email verification, and Telegram linking. |
 | A saved target is not streamed | Worker health's subscription counts, omitted targets, connection state, and quota status. |

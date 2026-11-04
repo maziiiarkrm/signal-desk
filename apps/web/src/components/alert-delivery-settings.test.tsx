@@ -130,11 +130,28 @@ describe('AlertDeliverySettings', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save email' }));
 
-    expect(await screen.findByText(/Email saved\. Configure the email sender/)).toBeTruthy();
+    expect(await screen.findByText(/Email saved\. Configure an email sender for the API and worker/)).toBeTruthy();
     const patch = fetchMock.mock.calls.find(
       ([url, init]) => String(url) === '/backend/api/v1/auth/email' && init?.method === 'PATCH',
     );
     expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ email: 'contact@example.test' });
+  });
+
+  it('shows the verification code input after an enabled sender accepts a code request', async () => {
+    const configuredSettings = { ...settings, email: { ...settings.email, configured: true, verificationPending: false } };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/backend/api/v1/delivery/preferences') return response({ data: configuredSettings });
+      if (url.endsWith('/auth/csrf')) return response({ data: { csrfToken: 'csrf-delivery' } });
+      if (url.endsWith('/auth/email/verification') && init?.method === 'POST') {
+        configuredSettings.email.verificationPending = true;
+        return response({ data: { verificationPending: true } });
+      }
+      return response({ data: [] });
+    }));
+    render(<AlertDeliverySettings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Send verification code' }));
+    expect(await screen.findByLabelText('Verification code')).toBeTruthy();
   });
 
   it('shows code entry when saving the same unverified contact email', async () => {

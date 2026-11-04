@@ -24,6 +24,12 @@ describe('API integration', () => {
     await expect(createApiApp()).rejects.toThrow('Set API_ACCESS_TOKEN');
   });
 
+  it('requires API_ACCESS_TOKEN when enabling a Resend credential', async () => {
+    vi.stubEnv('API_ACCESS_TOKEN', '');
+    vi.stubEnv('RESEND_API_KEY', 're_server_only_test');
+    await expect(createApiApp()).rejects.toThrow('Set API_ACCESS_TOKEN');
+  });
+
   it('reports both Trader lookups as configured with a shared PumpFomo key without exposing it', async () => {
     vi.stubEnv('API_ACCESS_TOKEN', 'status-access');
     vi.stubEnv('PUMPFOMO_API_KEY', 'private-pumpfomo-key');
@@ -101,6 +107,7 @@ describe('API integration', () => {
     vi.stubEnv('ROBINHOOD_RPC_URL', '');
     vi.stubEnv('EMAIL_DELIVERY_ENDPOINT', '');
     vi.stubEnv('EMAIL_DELIVERY_TOKEN', '');
+    vi.stubEnv('RESEND_API_KEY', '');
     vi.stubEnv('TELEGRAM_BOT_TOKEN', '');
     vi.stubEnv('X_OAUTH_CLIENT_ID', '');
     vi.stubEnv('X_OAUTH_CLIENT_SECRET', '');

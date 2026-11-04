@@ -132,7 +132,7 @@ export function AlertDeliverySettings() {
           ? `A verification code is already pending for ${email}. Check your inbox and enter it below.`
           : result.data?.verificationPending
             ? `A verification code was sent to ${email}.`
-            : 'Email saved. Configure the email sender in the server .env, then send a verification code.',
+            : 'Email saved. Configure an email sender for the API and worker, then send a verification code.',
       );
       await load();
     } catch (error) {
@@ -433,7 +433,7 @@ export function AlertDeliverySettings() {
 
               {!settings.email.configured && (
                 <p className="delivery-email-config-note">
-                  To send verification codes, configure Gmail or an HTTP email sender on the server.
+                  To send verification codes, configure Resend, Gmail, or an HTTP email sender for the API and worker. Railway Trial and Hobby deployments require an HTTPS sender such as Resend.
                 </p>
               )}
               {settings.email.address && settings.email.canRemove && confirmRemovingEmail && (

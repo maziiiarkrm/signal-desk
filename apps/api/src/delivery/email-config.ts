@@ -2,6 +2,7 @@ export function hasEmailProviderCredentials() {
   return Boolean(
     process.env.EMAIL_DELIVERY_ENDPOINT ||
       process.env.EMAIL_DELIVERY_TOKEN ||
+      process.env.RESEND_API_KEY ||
       process.env.GMAIL_USER ||
       process.env.GMAIL_APP_PASSWORD,
   );
@@ -23,6 +24,8 @@ export function isEmailSenderConfigured() {
   );
 
   if (!hasSender) return false;
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  if (provider === 'resend' || (!provider && resendKey)) return Boolean(resendKey);
   if (provider === 'gmail' || (!provider && (gmailUser || gmailAppPassword)))
     return gmailConfigured;
   if (provider === 'http') return httpConfigured;

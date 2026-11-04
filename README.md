@@ -138,6 +138,12 @@ username search, profile pictures, or linked-wallet discovery.
 For email, Telegram, free-tier limits, RPC settings, and optional providers,
 see the [provider and notification guide](./documents/PROVIDERS.md).
 
+**Email on Railway Free/Trial/Hobby:** use Resend's HTTPS provider, not Gmail
+SMTP. Set `EMAIL_DELIVERY_PROVIDER=resend`, `RESEND_API_KEY`,
+`EMAIL_FROM_ADDRESS`, and `ALERT_DELIVERY_ENABLED=true` on API and worker.
+See [Resend setup](./documents/PROVIDERS.md#resend-recommended-for-railway) for
+test-sender restrictions and production-domain verification.
+
 ## Using SignalDesk
 
 ### 1. Discover and save
