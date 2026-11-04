@@ -6,6 +6,7 @@ export function createWorkerApp(
     sync: string;
     pumpfun?: string;
     pumpdev?: string;
+    pumpdevSubscriptions?: { limit: number; wallets: number; tokens: number; omitted: number };
     pumpportal?: string;
     chainMonitoring?: string;
     solana?: string;

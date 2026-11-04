@@ -9,6 +9,7 @@ export const workerState = {
     process.env.PUMPFUN_STREAM_ENABLED === 'true' ? 'starting' : 'disabled',
   pumpdevStreamStatus:
     process.env.PUMPDEV_STREAM_ENABLED === 'true' ? 'starting' : 'disabled',
+  pumpdevSubscriptions: { limit: 5, wallets: 0, tokens: 0, omitted: 0 },
   pumpportalStreamStatus:
     process.env.PUMPPORTAL_STREAM_ENABLED === 'true' ? 'starting' : 'disabled',
   syncStatus:

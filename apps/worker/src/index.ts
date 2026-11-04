@@ -18,6 +18,7 @@ const app = createWorkerApp(() => ({
   stream: workerState.streamStatus,
   pumpfun: workerState.pumpfunStreamStatus,
   pumpdev: workerState.pumpdevStreamStatus,
+  pumpdevSubscriptions: workerState.pumpdevSubscriptions,
   pumpportal: workerState.pumpportalStreamStatus,
   sync: workerState.syncStatus,
   chainMonitoring: workerState.chainMonitoringStatus,
