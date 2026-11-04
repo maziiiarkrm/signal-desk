@@ -1,5 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
+import { CoinLabel } from './coin-icon';
 
 type RequestState = {
   status: 'idle' | 'loading' | 'ready' | 'error';
@@ -10,6 +11,7 @@ type RequestState = {
 type ExplorerHolding = {
   address: string;
   symbol: string | null;
+  imageUrl?: string | null;
   quantity: string;
   decimals: number;
   usdPrice: number | null;
@@ -20,6 +22,7 @@ type ExplorerHolding = {
 
 type ExplorerBalance = {
   symbol: string;
+  imageUrl?: string | null;
   quantity: string;
   usdPrice: number | null;
   usdValue: number | null;
@@ -161,7 +164,7 @@ export function WalletExplorerDataState({ state }: { state: RequestState }) {
           <small>Native balance · {data.capabilities.nativeBalance}</small>
           <b>
             {data.nativeBalance
-              ? `${data.nativeBalance.quantity} ${data.nativeBalance.symbol}`
+              ? <CoinLabel name={`${data.nativeBalance.quantity} ${data.nativeBalance.symbol}`} imageUrl={data.nativeBalance.imageUrl} size={28} />
               : 'Unavailable'}
           </b>
           {data.nativeBalance && (
@@ -185,7 +188,7 @@ export function WalletExplorerDataState({ state }: { state: RequestState }) {
             {data.tokenHoldings.map((holding) => (
               <li key={holding.address}>
                 <div className="wallet-holding-identity">
-                  <b>{holding.symbol || shortAddress(holding.address)}</b>
+                  <b><CoinLabel name={holding.symbol || shortAddress(holding.address)} imageUrl={holding.imageUrl} size={28} /></b>
                   <code>{holding.address}</code>
                 </div>
                 <div className="wallet-holding-estimate">

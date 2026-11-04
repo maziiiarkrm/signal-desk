@@ -2,8 +2,10 @@
 
 import React, { useCallback, useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { BellRing, Filter, Pencil, Plus, RefreshCw, Search, Trash2, TriangleAlert, X } from 'lucide-react';
+import { ArrowRight, BellRing, Check, ChevronDown, Coins, Filter, Pencil, Plus, RefreshCw, Search, Trash2, TriangleAlert, Users, Wallet, X } from 'lucide-react';
 import { RobinhoodChainLogo, SolLogo } from './network-logos';
+import { TraderAvatar } from './trader-avatar';
+import { CoinLabel, CoinIcon } from './coin-icon';
 
 type Network = 'solana' | 'robinhood';
 type ThresholdMode = 'any' | 'all' | 'k_of_n';
@@ -20,6 +22,9 @@ type WalletRecord = {
 type PersonRecord = {
   id: string;
   name: string;
+  avatarUrl?: string | null;
+  source?: string | null;
+  providerHandle?: string | null;
   wallets: WalletRecord[];
 };
 
@@ -31,6 +36,7 @@ type CoinRecord = {
   alias: string | null;
   metadataName: string | null;
   metadataSymbol: string | null;
+  metadataImageUrl?: string | null;
 };
 
 type Catalog = {
@@ -58,6 +64,7 @@ type ComboRecord = {
   id: string;
   name: string;
   holderThresholdMode: ThresholdMode;
+  enabled?: boolean;
   holderThresholdK: number | null;
   coinThresholdMode: ThresholdMode;
   coinThresholdK: number | null;
@@ -73,7 +80,7 @@ type ComboRecord = {
   notificationFrequency?: NotificationFrequency;
   notificationLimit?: number | null;
   notificationCount?: number;
-  people: Array<{ person: Pick<PersonRecord, 'id' | 'name'> }>;
+  people: Array<{ person: Pick<PersonRecord, 'id' | 'name' | 'avatarUrl'> }>;
   wallets: Array<{ wallet: WalletRecord }>;
   coins: Array<{ coin: CoinRecord }>;
   events: ComboEvent[];
@@ -150,6 +157,94 @@ function notificationFrequencyLabel(
   return 'Once per match';
 }
 
+function thresholdCount(mode: ThresholdMode, k: number | null, total: number) {
+  return mode === 'all' ? total : mode === 'k_of_n' ? k ?? 1 : 1;
+}
+
+function SavedRuleOverview({ combo, intervalMs }: { combo: ComboRecord; intervalMs: number }) {
+  const holderCount = combo.people.length + combo.wallets.length;
+  const requiredHolders = thresholdCount(combo.holderThresholdMode, combo.holderThresholdK, holderCount);
+  const requiredCoins = thresholdCount(combo.coinThresholdMode, combo.coinThresholdK, combo.coins.length);
+  const unknown = combo.evaluationStatus === 'indeterminate';
+  const disabled = combo.enabled === false;
+  return (
+    <section className="saved-rule-overview" aria-label={`Rule overview for ${combo.name}`}>
+      <div className="saved-rule-flow">
+        <div className="saved-rule-step holders">
+          <div className="saved-rule-step-heading"><span><Users size={17} /></span><b>Holder match</b><small>01</small></div>
+          <p className="saved-rule-threshold"><strong>{requiredHolders}</strong><span>of {holderCount} selected holders</span></p>
+          <p className="saved-rule-explanation">{combo.holderThresholdMode === 'all' ? 'Every selected holder must hold a coin.' : 'At least this many holders must hold the same coin.'}</p>
+          <div className="saved-rule-targets" aria-label="Selected Traders and wallets">
+            {combo.people.map(({ person }) => (
+              <div className="saved-rule-target" key={person.id}><TraderAvatar name={person.name} avatarUrl={person.avatarUrl} size={24} /><span>{person.name}</span><small>Trader</small></div>
+            ))}
+            {combo.wallets.map(({ wallet }) => (
+              <div className="saved-rule-target" key={wallet.id}>
+                <Wallet size={14} /><span title={wallet.address}>{wallet.label || `${wallet.address.slice(0, 6)}…${wallet.address.slice(-4)}`}</span>
+                <small>{networkName(wallet.network)}</small>
+              </div>
+            ))}
+            {!holderCount && <span className="catalog-empty">No holders selected</span>}
+          </div>
+          {combo.wallets.length > 0 && <small className="saved-rule-target-note">{combo.wallets.length} standalone {combo.wallets.length === 1 ? 'wallet' : 'wallets'}</small>}
+        </div>
+        <ArrowRight className="saved-rule-connector" size={18} aria-hidden="true" />
+        <div className="saved-rule-step coins">
+          <div className="saved-rule-step-heading"><span><Coins size={17} /></span><b>Coin match</b><small>02</small></div>
+          <p className="saved-rule-threshold"><strong>{requiredCoins}</strong><span>of {combo.coins.length} selected coins</span></p>
+          <p className="saved-rule-explanation">{combo.coinThresholdMode === 'all' ? 'Every selected coin must meet the holder rule.' : 'At least this many coins must meet the holder rule.'}</p>
+          <div className="saved-rule-targets" aria-label="Selected coins">
+            {combo.coins.map(({ coin }) => (
+              <div className="saved-rule-target" key={coin.id}>
+                <CoinIcon name={displayCoinLabel(coin)} imageUrl={coin.metadataImageUrl} size={24} />
+                <span title={coin.address}>{displayCoinLabel(coin)}</span><small>{networkName(coin.network)}</small>
+              </div>
+            ))}
+            {!combo.coins.length && <span className="catalog-empty">No coins selected</span>}
+          </div>
+        </div>
+        <ArrowRight className="saved-rule-connector" size={18} aria-hidden="true" />
+        <div className="saved-rule-step notices">
+          <div className="saved-rule-step-heading"><span><BellRing size={17} /></span><b>Qualifying notices</b><small>03</small></div>
+          <p className="saved-rule-cadence">{notificationFrequencyLabel(combo.notificationFrequency, combo.notificationLimit, intervalMs)}</p>
+          <p className="saved-rule-explanation">{combo.notificationFrequency === 'every_check'
+            ? 'Notify on every scheduler check while the rule qualifies.'
+            : combo.notificationFrequency === 'limited'
+              ? 'The first match counts as check 1; the limit resets after the rule stops matching.'
+              : 'Notify when the rule starts matching. Notify again only after it stops and matches again.'}</p>
+          <span className="saved-rule-target-note">Choose delivery channels below.</span>
+        </div>
+      </div>
+      <div className={`saved-rule-result ${disabled ? '' : unknown ? 'is-unknown' : combo.isActive ? 'is-matching' : ''}`}>
+        <div className="saved-rule-result-heading">
+          {disabled ? <BellRing size={17} /> : unknown ? <TriangleAlert size={17} /> : combo.isActive ? <Check size={17} /> : <Filter size={17} />}
+          <b>{disabled ? 'Alert is disabled' : unknown ? 'Waiting for fresh data' : combo.isActive ? 'Rule is matching' : 'Rule is not matching'}</b>
+          {!disabled && !unknown && <span>{combo.matchedCoinCount} of {combo.coins.length} coins qualify · {requiredCoins} required</span>}
+        </div>
+        {disabled ? <p>Your setup is saved. This rule won’t be evaluated or trigger notifications until enabled.</p> : unknown ? (
+          <p>{combo.freshness === 'stale'
+            ? 'Wallet holdings are older than 15 minutes. Matching is unknown until fresh data arrives.'
+            : <>Fresh holdings aren’t available for every selected wallet yet. Review <Link href="/settings">Settings</Link>.</>}</p>
+        ) : combo.matchCounts?.length ? (
+          <ul className="saved-rule-coin-results">
+            {combo.matchCounts.map((match) => {
+              const coin = combo.coins.find(({ coin: item }) => item.id === match.coinId)?.coin;
+              return (
+                <li key={match.coinId} className={match.qualifies ? 'qualifies' : ''}>
+                  <CoinLabel name={coin ? displayCoinLabel(coin) : 'Selected coin'} imageUrl={coin?.metadataImageUrl} />
+                  <span><b>{match.matchedHolders}</b> holders matched · {match.requiredHolders} required</span>
+                  <small>{match.qualifies ? <Check size={13} /> : null}{match.qualifies ? 'Qualifies' : 'Below threshold'}</small>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+        {combo.lastFreshObservationAt && <time dateTime={combo.lastFreshObservationAt}>Last successful holdings check: {new Date(combo.lastFreshObservationAt).toLocaleString()}</time>}
+      </div>
+    </section>
+  );
+}
+
 function comboEventLabel(
   event: ComboEvent,
   holderNames: Map<string, string>,
@@ -172,18 +267,41 @@ function comboEventLabel(
   return `${holder} ${side} ${coin ? displayCoinLabel(coin) : 'a selected coin'}`;
 }
 
-export function ComboWatchlists() {
+export function ComboWatchlists({ initialFilters, onFiltersChange }: {
+  initialFilters?: { coinId?: string; traderId?: string };
+  onFiltersChange?: (filters: { coinId?: string; traderId?: string }) => void;
+}) {
   const [catalog, setCatalog] = useState<Catalog>(emptyCatalog);
   const [combos, setCombos] = useState<ComboRecord[]>([]);
+  const [expandedAlerts, setExpandedAlerts] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState('');
   const [personIds, setPersonIds] = useState<string[]>([]);
   const [walletIds, setWalletIds] = useState<string[]>([]);
   const [coinIds, setCoinIds] = useState<string[]>([]);
+  const [filterCoinId, setFilterCoinId] = useState(initialFilters?.coinId ?? '');
+  const [filterTraderId, setFilterTraderId] = useState(initialFilters?.traderId ?? '');
+
+  useEffect(() => {
+    setFilterCoinId(initialFilters?.coinId ?? '');
+    setFilterTraderId(initialFilters?.traderId ?? '');
+  }, [initialFilters?.coinId, initialFilters?.traderId]);
+
+  function updateFilters(coinId: string, traderId: string) {
+    setFilterCoinId(coinId);
+    setFilterTraderId(traderId);
+    onFiltersChange?.({ coinId: coinId || undefined, traderId: traderId || undefined });
+    const url = new URL(window.location.href);
+    if (coinId) url.searchParams.set('coinId', coinId); else url.searchParams.delete('coinId');
+    if (traderId) url.searchParams.set('traderId', traderId); else url.searchParams.delete('traderId');
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  }
   const [holderSearch, setHolderSearch] = useState('');
   const [coinSearch, setCoinSearch] = useState('');
   const [coinNetwork, setCoinNetwork] = useState<'all' | Network>('all');
@@ -354,6 +472,7 @@ export function ComboWatchlists() {
   async function deleteCombo(combo: ComboRecord) {
     setBusy(true);
     setMessage('');
+    setDeleteError('');
     try {
       await mutateCombo(
         `/backend/api/v1/watchlist/combos/${combo.id}`,
@@ -361,11 +480,25 @@ export function ComboWatchlists() {
       );
       if (editingId === combo.id) resetForm();
       setMessage('Saved alert deleted.');
+      setConfirmDeleteId(null);
       await load();
     } catch (error) {
-      setMessage(
+      setDeleteError(
         error instanceof Error ? error.message : 'Could not delete alert.',
       );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateComboEnabled(combo: ComboRecord, enabled: boolean) {
+    setBusy(true);
+    setMessage('');
+    try {
+      await mutateCombo(`/backend/api/v1/watchlist/combos/${combo.id}/enabled`, 'PATCH', { enabled });
+      await load();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not update alert status.');
     } finally {
       setBusy(false);
     }
@@ -429,6 +562,12 @@ export function ComboWatchlists() {
     const label = `${displayCoinLabel(coin)} ${coin.metadataSymbol ?? ''}`.toLowerCase();
     return (coinNetwork === 'all' || coin.network === coinNetwork) && label.includes(coinQuery);
   });
+  const filteredCombos = combos.filter((combo) =>
+    (!filterCoinId || combo.coins.some(({ coin }) => coin.id === filterCoinId)) &&
+    (!filterTraderId || combo.people.some(({ person }) => person.id === filterTraderId)),
+  );
+  const selectedFilterCoin = catalog.coins.find((coin) => coin.id === filterCoinId);
+  const selectedFilterTrader = catalog.people.find((person) => person.id === filterTraderId);
 
   return (
     <section className="combo-workspace" aria-busy={busy || loading}>
@@ -466,6 +605,35 @@ export function ComboWatchlists() {
           {message}
         </p>
       )}
+
+      {!loading && (combos.length > 0 || filterCoinId || filterTraderId) && <div className="saved-alert-filters" role="group" aria-label="Filter saved alerts">
+        <label>
+          <span>Coin included in alert</span>
+          <div className="saved-alert-filter-input">
+            {selectedFilterCoin && <CoinIcon name={displayCoinLabel(selectedFilterCoin)} imageUrl={selectedFilterCoin.metadataImageUrl} size={24} />}
+            <select aria-label="Filter alerts by coin" value={filterCoinId} disabled={loading} onChange={(event) => updateFilters(event.target.value, filterTraderId)}>
+              <option value="">All coins</option>
+              {filterCoinId && !selectedFilterCoin && <option value={filterCoinId}>Selected coin (not in Watchlist)</option>}
+              {catalog.coins.map((coin) => <option key={coin.id} value={coin.id}>{displayCoinLabel(coin)} · {networkName(coin.network)} · {coin.address.slice(-6)}</option>)}
+            </select>
+          </div>
+        </label>
+        <label>
+          <span>Trader included in alert</span>
+          <div className="saved-alert-filter-input">
+            {selectedFilterTrader && <TraderAvatar name={selectedFilterTrader.name} avatarUrl={selectedFilterTrader.avatarUrl} size={24} />}
+            <select aria-label="Filter alerts by Trader" value={filterTraderId} disabled={loading} onChange={(event) => updateFilters(filterCoinId, event.target.value)}>
+              <option value="">All Traders</option>
+              {filterTraderId && !selectedFilterTrader && <option value={filterTraderId}>Selected Trader (not in Watchlist)</option>}
+              {catalog.people.map((person) => <option key={person.id} value={person.id}>{person.name} · {person.source === 'fomo' ? 'FOMO' : person.source === 'pumpfun' ? 'Pump.fun' : 'manually saved'}{person.providerHandle ? ` (@${person.providerHandle})` : ''}</option>)}
+            </select>
+          </div>
+        </label>
+        <div className="saved-alert-filter-footer">
+          {combos.length > 0 && <span className="saved-alert-filter-count" role="status">{filteredCombos.length} of {combos.length} saved alerts shown</span>}
+          {(filterCoinId || filterTraderId) && <button className="text-button" type="button" onClick={() => updateFilters('', '')}>Clear filters</button>}
+        </div>
+      </div>}
 
       {showForm && <form
         className="combo-form panel"
@@ -511,6 +679,7 @@ export function ComboWatchlists() {
                     checked={personIds.includes(person.id)}
                     onChange={() => toggle(person.id, personIds, setPersonIds)}
                   />
+                  <TraderAvatar name={person.name} avatarUrl={person.avatarUrl} size={28} />
                   <span>
                     <b>{person.name}</b>
                     <small>Trader · {person.wallets.length} wallet(s)</small>
@@ -573,7 +742,7 @@ export function ComboWatchlists() {
                     onChange={() => toggle(coin.id, coinIds, setCoinIds)}
                   />
                   <span className="combo-coin-option-copy">
-                    <b className="combo-coin-option-name">{displayCoinLabel(coin)}</b>
+                    <b className="combo-coin-option-name"><CoinLabel name={displayCoinLabel(coin)} imageUrl={coin.metadataImageUrl} /></b>
                     <small className="combo-coin-network">
                       {coin.network === 'solana' ? <SolLogo size={14} /> : <RobinhoodChainLogo size={14} />}
                       {networkName(coin.network)}{coin.metadataSymbol ? ` · ${coin.metadataSymbol}` : ''}
@@ -753,33 +922,61 @@ export function ComboWatchlists() {
 
       <section className="combo-list" aria-label="Your saved alerts">
         {loading && <p className="catalog-empty">Loading saved alerts…</p>}
-        {!loading && combos.length === 0 && (
+        {!loading && combos.length === 0 && !filterCoinId && !filterTraderId && !showForm && (
           <div className="combo-empty-state panel">
             <span className="combo-empty-icon"><BellRing size={19} /></span>
             <div className="combo-empty-copy">
               <b>No saved alerts yet</b>
               <p>Create an alert to track activity across your selected Traders, wallets, and coins.</p>
             </div>
-            <button className="combo-create-alert-button" type="button" onClick={() => setShowForm(true)}>
+            <button className="combo-submit-button" type="button" onClick={() => setShowForm(true)}>
               <Plus size={14} /> Create your first alert
             </button>
           </div>
         )}
-        {combos.map((combo) => {
+        {!loading && (filterCoinId || filterTraderId) && !filteredCombos.length && <div className="combo-empty-state panel saved-alert-filter-empty" role="status">
+          <span className="combo-empty-icon">
+            {filterCoinId && !filterTraderId ? <CoinIcon name={selectedFilterCoin ? displayCoinLabel(selectedFilterCoin) : 'Selected coin'} imageUrl={selectedFilterCoin?.metadataImageUrl} size={30} />
+              : filterTraderId && !filterCoinId ? <TraderAvatar name={selectedFilterTrader?.name || 'Selected Trader'} avatarUrl={selectedFilterTrader?.avatarUrl} size={30} /> : <Filter size={20} />}
+          </span>
+          <div className="combo-empty-copy">
+            <b>{filterCoinId && filterTraderId ? 'No alerts match these filters' : filterCoinId ? 'No alerts use this coin' : 'No alerts use this Trader'}</b>
+            <p>{filterCoinId && filterTraderId
+              ? `No saved alert includes both “${selectedFilterCoin ? displayCoinLabel(selectedFilterCoin) : 'the selected coin'}” and “${selectedFilterTrader?.name || 'the selected Trader'}”.`
+              : filterCoinId ? `“${selectedFilterCoin ? displayCoinLabel(selectedFilterCoin) : 'The selected coin'}” isn’t included in any saved alert.`
+                : `“${selectedFilterTrader?.name || 'The selected Trader'}” isn’t included in any saved alert.`}</p>
+          </div>
+          <button className="subtle-button" type="button" onClick={() => updateFilters('', '')}>Show all alerts</button>
+        </div>}
+        {filteredCombos.map((combo) => {
           const names = holderNames(combo);
           const emailEnabled = Boolean(combo.emailEnabled);
           const telegramEnabled = Boolean(combo.telegramEnabled);
           const hasSelectedDelivery = emailEnabled || telegramEnabled;
           const hasActiveDelivery = (emailEnabled && emailAvailable) || (telegramEnabled && telegramAvailable);
+          const expanded = expandedAlerts.has(combo.id);
           return (
             <article className="combo-card panel" key={combo.id}>
               <header className="combo-card-header">
-                <div>
-                  <h3>{combo.name}</h3>
+                <button
+                  type="button"
+                  className="combo-expand-toggle"
+                  aria-label={`${expanded ? 'Collapse' : 'Expand'} alert ${combo.name}`}
+                  aria-expanded={expanded}
+                  aria-controls={`saved-alert-${combo.id}`}
+                  onClick={() => setExpandedAlerts((current) => {
+                    const next = new Set(current);
+                    if (next.has(combo.id)) next.delete(combo.id);
+                    else next.add(combo.id);
+                    return next;
+                  })}
+                >
+                  <ChevronDown size={18} className={expanded ? 'is-expanded' : ''} />
+                  <span className="combo-expand-name">{combo.name}</span>
                   <span
-                    className={`monitoring-status ${combo.evaluationStatus === 'indeterminate' ? 'monitoring-degraded' : combo.isActive ? 'monitoring-live' : ''}`}
+                    className={`monitoring-status ${combo.enabled === false ? '' : combo.evaluationStatus === 'indeterminate' ? 'monitoring-degraded' : combo.isActive ? 'monitoring-live' : ''}`}
                   >
-                    {combo.evaluationStatus === 'indeterminate'
+                    {combo.enabled === false ? 'Disabled' : combo.evaluationStatus === 'indeterminate'
                       ? combo.freshness === 'stale'
                         ? `Stale holdings · last match ${combo.isActive ? 'active' : 'inactive'}`
                         : 'Waiting for supported holdings'
@@ -787,8 +984,13 @@ export function ComboWatchlists() {
                         ? 'Active'
                         : 'Inactive'}
                   </span>
-                </div>
+                  {combo.enabled !== false && !hasSelectedDelivery && <span className="combo-collapsed-warning"><TriangleAlert size={13} /> No channel selected</span>}
+                </button>
                 <div className="combo-alert-actions">
+                  <label className="combo-enabled-switch">
+                    <input type="checkbox" role="switch" aria-label={`Enable alert ${combo.name}`} checked={combo.enabled !== false} disabled={busy} onChange={(event) => void updateComboEnabled(combo, event.target.checked)} />
+                    <span>{combo.enabled === false ? 'Disabled' : 'Enabled'}</span>
+                  </label>
                   <button
                     className="combo-edit-alert-button"
                     type="button"
@@ -801,7 +1003,7 @@ export function ComboWatchlists() {
                   <button
                     className="combo-delete-alert-button"
                     type="button"
-                    onClick={() => void deleteCombo(combo)}
+                    onClick={() => { setConfirmDeleteId(combo.id); setDeleteError(''); }}
                     disabled={busy}
                     aria-label={`Delete alert ${combo.name}`}
                   >
@@ -809,73 +1011,25 @@ export function ComboWatchlists() {
                   </button>
                 </div>
               </header>
-              <div className="combo-alert-preview">
-                <div className="combo-alert-preview-group">
-                  <span className="combo-alert-preview-label">TRADERS</span>
-                  <div className="combo-alert-preview-items">
-                    {combo.people.map(({ person }) => (
-                      <span className="combo-alert-preview-chip" key={person.id}>{person.name}</span>
-                    ))}
-                    {combo.wallets.length > 0 && (
-                      <span className="combo-alert-preview-chip">
-                        {combo.wallets.length} standalone {combo.wallets.length === 1 ? 'wallet' : 'wallets'}
-                      </span>
-                    )}
-                    {!combo.people.length && !combo.wallets.length && <span className="catalog-empty">No holders selected</span>}
-                  </div>
+              {confirmDeleteId === combo.id && <div className="saved-alert-delete-confirm" role="group" aria-label={`Confirm delete alert ${combo.name}`}>
+                <TriangleAlert size={20} aria-hidden="true" />
+                <div className="saved-alert-delete-copy" role={deleteError ? 'alert' : undefined}>
+                  <b>{deleteError ? 'Could not delete this alert' : `Delete “${combo.name}”?`}</b>
+                  <p>{deleteError || 'This will permanently remove the alert and its history. Your saved Traders, wallets, and coins will remain.'}</p>
                 </div>
-                <div className="combo-alert-preview-group">
-                  <span className="combo-alert-preview-label">COINS</span>
-                  <div className="combo-alert-preview-items">
-                    {combo.coins.map(({ coin }) => (
-                      <span className="combo-alert-preview-chip" key={coin.id}>{displayCoinLabel(coin)}</span>
-                    ))}
-                  </div>
+                <div className="watchlist-item-actions">
+                  <button className="text-button danger-text" type="button" disabled={busy} onClick={() => void deleteCombo(combo)}>{busy ? 'Deleting…' : 'Confirm delete'}</button>
+                  <button className="text-button" type="button" disabled={busy} onClick={() => { setConfirmDeleteId(null); setDeleteError(''); }}>Cancel</button>
                 </div>
-              </div>
-
-              <div className="combo-alert-parameters">
-                  <div className="combo-alert-criteria">
-                    <div>
-                      <small>Holder match</small>
-                      <b>{combo.holderThresholdMode === 'k_of_n'
-                        ? `${combo.holderThresholdK} of ${combo.people.length + combo.wallets.length}`
-                        : combo.holderThresholdMode === 'any' ? 'Any selected' : 'All selected'}</b>
-                    </div>
-                    <div>
-                      <small>Coin match</small>
-                      <b>{combo.coinThresholdMode === 'k_of_n'
-                        ? `${combo.coinThresholdK} of ${combo.coins.length}`
-                        : combo.coinThresholdMode === 'any' ? 'Any selected' : 'All selected'}</b>
-                    </div>
-                    <div>
-                      <small>Qualifying notices</small>
-                      <b>{notificationFrequencyLabel(
-                        combo.notificationFrequency,
-                        combo.notificationLimit,
-                        checkIntervalMs,
-                      )}</b>
-                    </div>
-                  </div>
-                  <p className="combo-count-summary">
-                    {combo.evaluationStatus === 'indeterminate'
-                      ? combo.freshness === 'stale'
-                        ? 'Wallet holdings are older than 15 minutes. Matching is unknown until fresh data arrives.'
-                        : <>Fresh holdings aren’t available for every selected wallet yet, so this alert has not been evaluated. Check provider setup in <Link href="/settings">Settings</Link>.</>
-                      : <>
-                          {combo.matchedCoinCount} of {combo.coins.length} selected coins meet the holder threshold.
-                          {combo.lastFreshObservationAt && <> Last updated {new Date(combo.lastFreshObservationAt).toLocaleString()}.</>}
-                        </>}
-                  </p>
-                  {combo.matchCounts?.length ? (
-                    <ul className="combo-match-list">
-                      {combo.matchCounts.map((match) => {
-                        const coin = combo.coins.find(({ coin: item }) => item.id === match.coinId)?.coin;
-                        return <li key={match.coinId}>{coin ? displayCoinLabel(coin) : 'Selected coin'}: {match.matchedHolders}/{match.requiredHolders} holders</li>;
-                      })}
-                    </ul>
-                  ) : null}
-              </div>
+              </div>}
+              <div
+                className={`combo-expanded-body${expanded ? ' is-expanded' : ''}`}
+                id={`saved-alert-${combo.id}`}
+                aria-hidden={!expanded}
+                inert={!expanded}
+              >
+              <div className="combo-expanded-inner">
+              <SavedRuleOverview combo={combo} intervalMs={checkIntervalMs} />
               <section className="combo-delivery-panel" aria-label={`Notification channels for ${combo.name}`}>
                 <div className="combo-delivery-heading">
                   <b>Notifications</b>
@@ -947,22 +1101,37 @@ export function ComboWatchlists() {
                 <b>Recent history</b>
                 {combo.events.length ? (
                   <ul>
-                    {combo.events.slice(0, 10).map((event) => (
+                    {combo.events.slice(0, 10).map((event) => {
+                      const eventCoin = combo.coins.find(({ coin }) => coin.id === event.payload.coinId)?.coin;
+                      return (
                       <li key={event.id}>
-                        <span>{comboEventLabel(event, names, combo)}</span>
+                        <span>
+                          {event.type === 'activity' && <TraderAvatar
+                            name={names.get(String(event.payload.holderId)) || 'Trader'}
+                            avatarUrl={typeof event.payload.holderAvatarUrl === 'string' ? event.payload.holderAvatarUrl : null}
+                            size={22}
+                          />} {' '}{event.type === 'activity' && <CoinIcon
+                            name={eventCoin ? displayCoinLabel(eventCoin) : 'Selected coin'}
+                            imageUrl={eventCoin?.metadataImageUrl}
+                            size={22}
+                          />} {' '}{comboEventLabel(event, names, combo)}
+                        </span>
                         <time dateTime={event.occurredAt ?? event.createdAt}>
                           {new Date(
                             event.occurredAt ?? event.createdAt,
                           ).toLocaleString()}
                         </time>
                       </li>
-                    ))}
+                      );
+                    })}
                   </ul>
                 ) : (
                   <span className="catalog-empty">
                     No qualification or activity events yet.
                   </span>
                 )}
+              </div>
+              </div>
               </div>
             </article>
           );

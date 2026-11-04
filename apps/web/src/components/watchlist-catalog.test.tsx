@@ -28,7 +28,85 @@ afterEach(() => {
 });
 
 describe('WatchlistCatalog', () => {
-  it('shows saved coins, trader wallets, standalone wallets, and disabled upcoming platforms', async () => {
+  it.each(['coin', 'trader'] as const)('links a blocked %s deletion to Alerts with its filter selected', async (kind) => {
+    const id = '00000000-0000-4000-8000-000000000001';
+    const href = `/alerts?${kind === 'coin' ? 'coinId' : 'traderId'}=${id}`;
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === catalogUrl) return jsonResponse({ data: {
+        people: kind === 'trader' ? [{ id, name: 'Saved Trader', wallets: [] }] : [],
+        coins: kind === 'coin' ? [{ id, network: 'solana', address: '11111111111111111111111111111111', alias: 'Pump', metadataName: null, metadataSymbol: null, metadataStatus: 'unresolved' }] : [],
+        wallets: [], legacyWallets: [], existingEntries: [],
+      } });
+      if (String(input).endsWith('/auth/csrf')) return jsonResponse({ data: { csrfToken: 'csrf' } });
+      if (init?.method === 'DELETE') return jsonResponse({ error: { message: `This ${kind} is already used in a saved alert.`, action: { label: 'View matching alerts', href } } }, 409);
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    render(<WatchlistCatalog />);
+    if (kind === 'trader') fireEvent.click(await screen.findByRole('button', { name: /Traders/ }));
+    fireEvent.click(await screen.findByRole('button', { name: kind === 'coin' ? 'Delete coin' : 'Delete trader' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('already used in a saved alert');
+    expect(screen.getByRole('link', { name: 'View matching alerts' }).getAttribute('href')).toBe(href);
+    const banner = screen.getByRole('group', { name: `Confirm delete ${kind}` });
+    expect(within(banner).getByRole('alert')).toBeTruthy();
+    expect(within(banner).getByRole('link', { name: 'View matching alerts' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Confirm delete' })).toBeNull();
+    fireEvent.click(within(banner).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+  it('shows persisted coin logos without a manual refresh control', async () => {
+    const coin = { id: 'coin-pump', network: 'solana', address: '11111111111111111111111111111111', alias: null, metadataName: 'Pump', metadataSymbol: 'PUMP', metadataStatus: 'resolved', metadataImageUrl: 'https://example.test/pump.png' };
+    const fetcher = installFetch({ people: [], wallets: [], coins: [coin], legacyWallets: [], existingEntries: [] });
+    const { container } = render(<WatchlistCatalog />);
+    await screen.findByText('Pump');
+    expect(container.querySelector('.coin-icon img')?.getAttribute('src')).toBe('https://example.test/pump.png');
+    expect(screen.queryByRole('button', { name: 'Refresh coin data' })).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('shows platform logos beside saved Trader names and tags non-platform saves without a profile action', async () => {
+    const fetchMock = installFetch({
+      people: [
+        { id: 'fomo-saved', name: 'My FOMO Trader', source: 'fomo', providerHandle: 'alice_fomo', providerProfileId: 'fomo-user-id', providerDisplayName: 'Alice Original', providerBio: 'A saved FOMO bio', avatarUrl: 'https://example.test/alice.png', wallets: [] },
+        { id: 'pump-saved', name: 'My Pump Trader', source: 'pumpfun', providerHandle: 'alice_pump', providerDisplayName: 'Alice Original', wallets: [] },
+        { id: 'manual-saved', name: 'Manual Trader', source: 'manual', wallets: [] },
+        { id: 'older-saved', name: 'Older Trader', source: null, avatarUrl: 'https://example.test/older.png', wallets: [] },
+      ], wallets: [], coins: [], legacyWallets: [], existingEntries: [],
+    });
+    render(<WatchlistCatalog />);
+    fireEvent.click(await screen.findByRole('button', { name: /Traders/ }));
+    expect(screen.getByText('4 saved')).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'FOMO' }).getAttribute('src')).toBe('/fomo-logo.png');
+    expect(screen.getByRole('img', { name: 'Pump.fun' }).getAttribute('src')).toBe('/pumpfun-logo.png');
+    expect(screen.getAllByText('manually saved')).toHaveLength(2);
+    expect(screen.getByText('@alice_fomo')).toBeTruthy();
+    expect(screen.getByText('@alice_pump')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /View profile/ })).toBeNull();
+    expect(screen.queryByText('View profile')).toBeNull();
+    expect(screen.queryByText('A saved FOMO bio')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const search = screen.getByRole('searchbox', { name: 'Search saved Traders by name or handle' });
+    fireEvent.change(search, { target: { value: '@alice_pump' } });
+    expect(screen.getByText('My Pump Trader')).toBeTruthy();
+    expect(screen.queryByText('My FOMO Trader')).toBeNull();
+    fireEvent.change(search, { target: { value: 'Alice Original' } });
+    expect(screen.getByText('My Pump Trader')).toBeTruthy();
+    expect(screen.getByText('My FOMO Trader')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves older profile-only entries without falsely reporting an empty Traders section', async () => {
+    installFetch({ people: [], wallets: [], coins: [], legacyWallets: [], existingEntries: [{ id: 'old-profile', kind: 'fomo', subject: 'alice', label: 'Alice' }] });
+    render(<WatchlistCatalog />);
+    fireEvent.click(await screen.findByRole('button', { name: /Traders/ }));
+    expect(screen.getByText('1 saved')).toBeTruthy();
+    expect(screen.getByText('Alice')).toBeTruthy();
+    expect(screen.queryByText(/No Traders saved yet/)).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Previously saved profiles' })).toBeTruthy();
+    expect(screen.queryByText('View profile')).toBeNull();
+  });
+
+  it('keeps saved Traders and legacy profiles together, with three Watchlist categories and discovery in Lookup', async () => {
     const fetchMock = installFetch({
       people: [
         {
@@ -105,13 +183,10 @@ describe('WatchlistCatalog', () => {
     expect(screen.getByRole('heading', { name: 'Previously saved profiles' })).toBeTruthy();
     expect(screen.getAllByText('old_handle')).toHaveLength(2);
     expect(screen.queryByRole('button', { name: /FOMO/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Trader Profile/ }));
-    expect(screen.getByText('FOMO and Pump.fun are coming to Watchlist')).toBeTruthy();
-    const fomo = screen.getByRole('button', { name: /FOMO/ }) as HTMLButtonElement;
-    const pumpfun = screen.getByRole('button', { name: /Pump\.fun/ }) as HTMLButtonElement;
-    expect(fomo.disabled).toBe(true);
-    expect(pumpfun.disabled).toBe(true);
-    expect(screen.getAllByText('Soon')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /Trader Profile/ })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'FOMO profile search' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Find a Trader' }).getAttribute('href')).toBe('/discover?mode=trader');
+    expect(within(screen.getByRole('group', { name: 'Watchlist category' })).getAllByRole('button')).toHaveLength(3);
 
     fireEvent.click(screen.getByRole('button', { name: /Wallets/ }));
     expect(screen.getByRole('heading', { name: 'Standalone wallets' })).toBeTruthy();
@@ -140,14 +215,13 @@ describe('WatchlistCatalog', () => {
 
     expect(await screen.findByText('No coins saved yet. Add one from Lookup.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Traders/ }));
-    expect(screen.getByText('No Traders saved yet. Create one by name or add a wallet to a Trader from Lookup.')).toBeTruthy();
+    expect(screen.getByText('No Traders saved yet. Find a profile in Lookup or create a Trader by name.')).toBeTruthy();
     expect(screen.queryAllByRole('button', { name: /Soon/ })).toHaveLength(0);
-    fireEvent.click(screen.getByRole('button', { name: /Trader Profile/ }));
-    expect(screen.getByText('FOMO and Pump.fun are coming to Watchlist')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: /Soon/ })).toHaveLength(2);
+    expect(screen.getByRole('link', { name: 'Find a Trader' }).getAttribute('href')).toBe('/discover?mode=trader');
+    expect(screen.queryByText('Coming soon')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Wallets/ }));
     expect(screen.getByText('No standalone wallets saved yet.')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: /Coins|Traders|Wallets|Trader Profile/ })).toHaveLength(4);
+    expect(screen.getAllByRole('button', { name: /Coins|Traders|Wallets/ })).toHaveLength(3);
   });
 
   it('shows a retry action when the read-only catalog cannot load', async () => {
@@ -190,7 +264,7 @@ describe('WatchlistCatalog', () => {
     expect(screen.getByText('No coins match these filters.')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Traders/ }));
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Traders by name' }), {
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search saved Traders by name or handle' }), {
       target: { value: 'beta' },
     });
     expect(screen.getByText('Beta Trader')).toBeTruthy();
@@ -267,16 +341,13 @@ describe('WatchlistCatalog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete trader' }));
     const traderDelete = screen.getByRole('group', { name: 'Confirm delete trader' });
+    expect(within(traderDelete).getByText('Permanently remove this Trader and all its linked wallets from your watchlist?')).toBeTruthy();
     fireEvent.click(within(traderDelete).getByRole('button', { name: 'Confirm delete' }));
-    await screen.findByText('Trader removed. Its wallets are now standalone.');
+    await screen.findByText('Trader and linked wallets removed from your watchlist.');
     expect(changes[1]).toEqual({
       url: '/backend/api/v1/watchlist/people/trader-1',
       method: 'DELETE',
-      body: {
-        walletLabels: {
-          'trader-wallet-1': 'J2ySvQPeMx3HWz2vMN1jh4wBqjuNhyNXmvuaVc4tc9sN',
-        },
-      },
+      body: {},
     });
 
     const traderCard = screen.getByText('Trader Alpha').closest('article')!;

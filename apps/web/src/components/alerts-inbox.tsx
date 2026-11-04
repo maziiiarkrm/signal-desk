@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, RefreshCw } from 'lucide-react';
 import { ComboWatchlists } from './combo-watchlists';
+import { TraderAvatar } from './trader-avatar';
+import { CoinIcon } from './coin-icon';
 
 type AlertRecord = {
   id: string;
@@ -32,6 +34,8 @@ type HistoryEntry = {
   occurredAt: string;
   readAt: string | null;
   alert: AlertRecord | null;
+  avatars: Array<{ name: string; url: string }>;
+  coins: Array<{ name: string; url: string | null }>;
 };
 
 type HistoryCursors = { alerts: string | null; comboEvents: string | null };
@@ -136,6 +140,8 @@ function toHistoryEntries(alertRows: unknown[], eventRows: unknown[]) {
       occurredAt: alert.occurredAt,
       readAt: alert.readAt,
       alert,
+      avatars: historyAvatars(alert.payload),
+      coins: historyCoins(alert.payload, alertTitle(alert)),
     })),
     ...eventRows.filter(isComboEventRecord).map((event) => ({
       key: `combo-event:${event.id}`,
@@ -145,9 +151,34 @@ function toHistoryEntries(alertRows: unknown[], eventRows: unknown[]) {
       occurredAt: event.occurredAt ?? event.createdAt,
       readAt: null,
       alert: null,
+      avatars: historyAvatars(event.payload),
+      coins: historyCoins(event.payload),
     })),
   ];
   return sortHistoryEntries(entries);
+}
+
+function historyAvatars(raw: unknown) {
+  if (!isRecord(raw)) return [];
+  const holders = Array.isArray(raw.matchedCoins)
+    ? raw.matchedCoins.filter(isRecord).flatMap((coin) => Array.isArray(coin.holders) ? coin.holders.filter(isRecord) : [])
+    : [raw];
+  return [...new Map(holders.flatMap((holder) => {
+    const name = holder.holderName ?? holder.holderLabel;
+    const url = holder.holderAvatarUrl;
+    return typeof name === 'string' && typeof url === 'string' ? [[`${name}:${url}`, { name, url }] as const] : [];
+  })).values()];
+}
+
+function historyCoins(raw: unknown, fallbackName?: string) {
+  if (!isRecord(raw)) return fallbackName ? [{ name: fallbackName, url: null }] : [];
+  if (Array.isArray(raw.matchedCoins)) return raw.matchedCoins.filter(isRecord).map((coin) => ({
+    name: typeof coin.coinName === 'string' ? coin.coinName : typeof coin.coinSymbol === 'string' ? coin.coinSymbol : 'Selected coin',
+    url: typeof coin.coinImageUrl === 'string' ? coin.coinImageUrl : null,
+  }));
+  const token = isRecord(raw.token) ? raw.token : {};
+  const name = typeof raw.coinName === 'string' ? raw.coinName : fallbackName;
+  return name ? [{ name, url: typeof raw.coinImageUrl === 'string' ? raw.coinImageUrl : typeof token.imageUrl === 'string' ? token.imageUrl : null }] : [];
 }
 
 function sortHistoryEntries(entries: HistoryEntry[]) {
@@ -157,8 +188,10 @@ function sortHistoryEntries(entries: HistoryEntry[]) {
   });
 }
 
-export function AlertsInbox() {
+export function AlertsInbox({ initialFilters }: { initialFilters?: { coinId?: string; traderId?: string } }) {
   const [view, setView] = useState<'saved' | 'history'>('saved');
+  const [filters, setFilters] = useState(initialFilters ?? {});
+  useEffect(() => { setFilters(initialFilters ?? {}); }, [initialFilters?.coinId, initialFilters?.traderId]);
 
   return (
     <div className="alerts-page">
@@ -180,7 +213,7 @@ export function AlertsInbox() {
           History
         </button>
       </div>
-      {view === 'saved' ? <ComboWatchlists /> : <AlertHistory />}
+      {view === 'saved' ? <ComboWatchlists initialFilters={filters} onFiltersChange={setFilters} /> : <AlertHistory />}
     </div>
   );
 }
@@ -324,10 +357,11 @@ function AlertHistory() {
                 <span className="alert-unread-mark" aria-hidden="true" />
                 <div className="alert-item-main">
                   <div className="alert-item-title">
+                    {entry.coins.map((coin, index) => <CoinIcon key={`${coin.name}-${index}`} name={coin.name} imageUrl={coin.url} size={24} />)}
                     <b>{entry.title}</b>
                     <span className="alert-platform">{entry.label}</span>
                   </div>
-                  <p>{entry.description}</p>
+                  <p>{entry.avatars.map((avatar) => <span key={`${avatar.name}:${avatar.url}`} title={avatar.name}><TraderAvatar name={avatar.name} avatarUrl={avatar.url} size={23} />{' '}</span>)}{entry.description}</p>
                   <time dateTime={entry.occurredAt}>
                     {Number.isNaN(date.getTime()) ? entry.occurredAt : date.toLocaleString()}
                   </time>

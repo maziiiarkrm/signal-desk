@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { TraderAvatar } from './trader-avatar';
+import { CoinLabel, CoinIcon } from './coin-icon';
 import {
   Activity,
   AlertTriangle,
@@ -20,6 +22,7 @@ type Network = 'solana' | 'robinhood';
 type OverviewCombo = {
   id: string;
   name: string;
+  enabled?: boolean;
   isActive: boolean;
   evaluationStatus: 'determinate' | 'indeterminate';
   evaluationError: string | null;
@@ -40,6 +43,7 @@ type OverviewCombo = {
     alias: string | null;
     metadataName: string | null;
     metadataSymbol: string | null;
+    metadataImageUrl?: string | null;
   } }>;
   events: Array<{ id: string; type: string; occurredAt: string | null; createdAt: string; payload: unknown }>;
 };
@@ -192,7 +196,7 @@ function deliveryGapDescription(combo: OverviewCombo, emailReady: boolean, teleg
   return missing.join(' · ') || 'Review notification setup';
 }
 
-function matchesForCombo(combo: OverviewCombo) {
+function matchesForCombo(combo: OverviewCombo): Array<Record<string, unknown>> {
   const recentMatch = combo.events.find((event) =>
     ['qualified', 'reactivated', 'qualification_reminder'].includes(event.type),
   );
@@ -200,7 +204,10 @@ function matchesForCombo(combo: OverviewCombo) {
   const matchedCoins = payload && Array.isArray(payload.matchedCoins)
     ? payload.matchedCoins.filter(isRecord)
     : [];
-  if (matchedCoins.length) return matchedCoins;
+  if (matchedCoins.length) return matchedCoins.map((matched) => ({
+    ...matched,
+    coinImageUrl: typeof matched.coinImageUrl === 'string' ? matched.coinImageUrl : combo.coins.find(({ coin }) => coin.id === matched.coinId)?.coin.metadataImageUrl ?? null,
+  }));
   const qualifyingIds = new Set(
     (combo.matchCounts ?? []).filter((match) => match.qualifies).map((match) => match.coinId),
   );
@@ -209,6 +216,7 @@ function matchesForCombo(combo: OverviewCombo) {
     .map(({ coin }) => ({
       coinName: coin.alias || coin.metadataName || null,
       coinSymbol: coin.metadataSymbol,
+      coinImageUrl: coin.metadataImageUrl ?? null,
       network: coin.network,
       qualifies: true,
       holders: [],
@@ -302,11 +310,11 @@ export function OverviewDashboard() {
   }, [load]);
 
   const activeCombos = data.combos.filter((combo) =>
-    combo.evaluationStatus === 'determinate' && combo.isActive,
+    combo.enabled !== false && combo.evaluationStatus === 'determinate' && combo.isActive,
   );
-  const attentionCombos = data.combos.filter((combo) => combo.evaluationStatus === 'indeterminate');
+  const attentionCombos = data.combos.filter((combo) => combo.enabled !== false && combo.evaluationStatus === 'indeterminate');
   const deliveryGapCombos = data.combos.filter((combo) =>
-    hasDeliveryGap(combo, data.emailReady, data.telegramReady),
+    combo.enabled !== false && hasDeliveryGap(combo, data.emailReady, data.telegramReady),
   );
   const trackedItems = data.traderCount + data.walletCount + data.coinCount;
   const matchingCount = activeCombos.length;
@@ -496,7 +504,9 @@ export function OverviewDashboard() {
                     </span>
                     <div className="overview-event-copy">
                       <b>{eventLabel(event.type)} <span>·</span> {event.combo.name}</b>
-                      <small>{eventCoinSummary(event.payload) || (event.type === 'activity' ? 'A watched holder traded a selected coin.' : 'Saved alert status changed.')}</small>
+                      <small>{isRecord(event.payload) && Array.isArray(event.payload.matchedCoins) && event.payload.matchedCoins.filter(isRecord).map((coin, index) => <CoinIcon key={index}
+                        name={typeof coin.coinName === 'string' ? coin.coinName : 'Selected coin'} imageUrl={typeof coin.coinImageUrl === 'string' ? coin.coinImageUrl : null} size={20}
+                      />)}{' '}{eventCoinSummary(event.payload) || (event.type === 'activity' ? 'A watched holder traded a selected coin.' : 'Saved alert status changed.')}</small>
                     </div>
                     <time dateTime={occurredAt}>{formatAge(occurredAt)}</time>
                   </li>
@@ -605,12 +615,18 @@ function CurrentMatchCard({
             return (
               <div className="overview-observed-match" key={`${name}-${index}`}>
                 <span className="overview-match-coin">
-                  {name}{symbol && symbol !== name ? ` (${symbol})` : ''}
+                  <CoinLabel name={`${name}${symbol && symbol !== name ? ` (${symbol})` : ''}`} imageUrl={typeof coin.coinImageUrl === 'string' ? coin.coinImageUrl : null} />
                   {network && <small>{network}</small>}
                 </span>
                 <span className="overview-match-holder-copy">
                   {holderDetails.length
-                    ? holderDetails.slice(0, 3).join('  ·  ')
+                    ? holderDetails.slice(0, 3).map((detail) => {
+                      const holder = holders.find((item) => typeof item.holderName === 'string' && detail.startsWith(item.holderName));
+                      return <span className="overview-holder-with-avatar" key={detail}>
+                        <TraderAvatar name={typeof holder?.holderName === 'string' ? holder.holderName : detail} avatarUrl={typeof holder?.holderAvatarUrl === 'string' ? holder.holderAvatarUrl : null} size={23} />
+                        <span>{detail}</span>
+                      </span>;
+                    })
                     : selectedCoinNames.length ? `${combo.people.length + combo.wallets.length} selected holders` : 'Selected holders'}
                 </span>
               </div>
@@ -618,7 +634,7 @@ function CurrentMatchCard({
           })}
         </div>
       ) : (
-        <div className="overview-selected-coins">Selected coins: {selectedCoinNames.slice(0, 3).join(', ') || 'None'}</div>
+        <div className="overview-selected-coins">Selected coins: {combo.coins.slice(0, 3).map(({ coin }) => <CoinLabel key={coin.id} name={coinLabel(coin)} imageUrl={coin.metadataImageUrl} />)}{!combo.coins.length && 'None'}</div>
       )}
       <div className="overview-match-footer">
         <span>{formatAge(combo.lastFreshObservationAt)}</span>

@@ -1,8 +1,11 @@
 'use client';
 
 import React, { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Check, Clock3, Coins, Filter, Pencil, Plus, Search, Trash2, UserRound, Wallet, X } from 'lucide-react';
+import Link from 'next/link';
+import { Check, Coins, Filter, Pencil, Plus, Search, Trash2, TriangleAlert, UserRound, Wallet, X } from 'lucide-react';
 import { RobinhoodChainLogo, SolLogo } from './network-logos';
+import { TraderAvatar } from './trader-avatar';
+import { CoinLabel } from './coin-icon';
 
 type Network = 'solana' | 'robinhood';
 
@@ -16,6 +19,12 @@ type WalletRecord = {
 type PersonRecord = {
   id: string;
   name: string;
+  avatarUrl?: string | null;
+  source?: 'manual' | 'fomo' | 'pumpfun' | null;
+  providerHandle?: string | null;
+  providerProfileId?: string | null;
+  providerDisplayName?: string | null;
+  providerBio?: string | null;
   wallets: WalletRecord[];
 };
 
@@ -26,6 +35,7 @@ type CoinRecord = {
   alias: string | null;
   metadataName: string | null;
   metadataSymbol: string | null;
+  metadataImageUrl?: string | null;
   metadataStatus: string;
 };
 
@@ -48,7 +58,7 @@ type CatalogState =
   | { status: 'loading' }
   | { status: 'ready'; catalog: Catalog }
   | { status: 'error'; message: string };
-type CatalogCategory = 'coins' | 'traders' | 'wallets' | 'trader-profile';
+type CatalogCategory = 'coins' | 'traders' | 'wallets';
 type ChainFilter = 'all' | Network | 'unknown';
 
 const emptyCatalog: Catalog = {
@@ -74,8 +84,23 @@ async function readError(response: Response) {
   return `Request failed (${response.status})`;
 }
 
+type ErrorAction = { label: string; href: string };
+class CatalogMutationError extends Error {
+  constructor(message: string, readonly action?: ErrorAction) { super(message); }
+}
+
 function networkLabel(network: Network) {
   return network === 'solana' ? 'Solana' : 'Robinhood Chain';
+}
+
+function traderSourceLabel(source?: string | null) {
+  return source === 'fomo' ? 'FOMO' : source === 'pumpfun' ? 'Pump.fun' : source === 'manual' ? 'Manual' : 'Saved';
+}
+
+function TraderSourceMark({ source }: { source?: string | null }) {
+  if (source === 'fomo' || source === 'pumpfun')
+    return <img className="watchlist-trader-platform-logo" src={source === 'fomo' ? '/fomo-logo.png' : '/pumpfun-logo.png'} alt={traderSourceLabel(source)} title={traderSourceLabel(source)} />;
+  return <span className="watchlist-entry-type">manually saved</span>;
 }
 
 async function mutateCatalog(
@@ -93,7 +118,12 @@ async function mutateCatalog(
     headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  if (!response.ok) throw new Error(await readError(response));
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null) as { error?: { message?: string; action?: ErrorAction } } | null;
+    const action = payload?.error?.action;
+    const safeAction = action && typeof action.label === 'string' && typeof action.href === 'string' && /^\/alerts\?(coinId|traderId)=[a-f0-9-]{36}$/i.test(action.href) ? action : undefined;
+    throw new CatalogMutationError(typeof payload?.error?.message === 'string' ? payload.error.message : `Request failed (${response.status})`, safeAction);
+  }
 }
 
 export function WatchlistCatalog() {
@@ -107,10 +137,10 @@ export function WatchlistCatalog() {
   const [showCreateTrader, setShowCreateTrader] = useState(false);
   const [newTraderName, setNewTraderName] = useState('');
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; message: string; action?: ErrorAction } | null>(null);
 
-  const loadCatalog = useCallback(async () => {
-    setState({ status: 'loading' });
+  const loadCatalog = useCallback(async (showLoading = true) => {
+    if (showLoading) setState({ status: 'loading' });
     try {
       const response = await fetch('/backend/api/v1/watchlist/catalog');
       if (!response.ok) throw new Error(await readError(response));
@@ -145,9 +175,11 @@ export function WatchlistCatalog() {
       setNotice({ kind: 'success', message: successMessage });
       return true;
     } catch (error) {
+      if (method === 'DELETE') throw error;
       setNotice({
         kind: 'error',
         message: error instanceof Error ? error.message : 'Watchlist update failed.',
+        action: error instanceof CatalogMutationError ? error.action : undefined,
       });
       return false;
     } finally {
@@ -193,11 +225,10 @@ export function WatchlistCatalog() {
 
   const { catalog } = state;
   const legacyProfiles = catalog.existingEntries.filter((entry) => entry.kind !== 'wallet');
-  const categories: Array<{ id: CatalogCategory; label: string; count?: number; soon?: boolean }> = [
+  const categories: Array<{ id: CatalogCategory; label: string; count?: number }> = [
     { id: 'coins', label: 'Coins', count: catalog.coins.length },
     { id: 'traders', label: 'Traders', count: catalog.people.length + legacyProfiles.length },
     { id: 'wallets', label: 'Wallets', count: catalog.wallets.length + catalog.legacyWallets.length },
-    { id: 'trader-profile', label: 'Trader Profile', soon: true },
   ];
   const normalizedCoinSearch = coinSearch.trim().toLowerCase();
   const filteredCoins = catalog.coins.filter((coin) => {
@@ -205,9 +236,9 @@ export function WatchlistCatalog() {
     return (coinChain === 'all' || coin.network === coinChain) &&
       (!normalizedCoinSearch || name.includes(normalizedCoinSearch));
   });
-  const normalizedTraderSearch = traderSearch.trim().toLowerCase();
+  const normalizedTraderSearch = traderSearch.trim().replace(/^@/, '').toLowerCase();
   const filteredPeople = catalog.people.filter((person) =>
-    person.name.toLowerCase().includes(normalizedTraderSearch),
+    `${person.name} ${person.providerHandle ?? ''} ${person.providerDisplayName ?? ''}`.toLowerCase().includes(normalizedTraderSearch),
   );
   const filteredLegacyProfiles = legacyProfiles.filter((entry) =>
     `${entry.label ?? ''} ${entry.subject}`.toLowerCase().includes(normalizedTraderSearch),
@@ -227,6 +258,7 @@ export function WatchlistCatalog() {
       {notice && (
         <p className={`catalog-message${notice.kind === 'error' ? ' catalog-message-error' : ''}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
           {notice.message}
+          {notice.action && <Link className="subtle-button watchlist-error-action" href={notice.action.href}>{notice.action.label}</Link>}
         </p>
       )}
       <div className="provider-tabs lookup-mode-tabs watchlist-category-tabs" role="group" aria-label="Watchlist category">
@@ -239,9 +271,7 @@ export function WatchlistCatalog() {
             onClick={() => setActiveCategory(category.id)}
           >
             <span>{category.label}</span>
-            {category.soon ? (
-              <span className="lookup-mode-soon">Coming soon</span>
-            ) : (
+            {category.count !== undefined && (
               <span className="watchlist-tab-count">{category.count}</span>
             )}
           </button>
@@ -280,7 +310,7 @@ export function WatchlistCatalog() {
                 <div className="watchlist-card-content watchlist-coin-content">
                   <div className="watchlist-coin-identity">
                     <div className="catalog-card-title">
-                      <b>{coin.alias || coin.metadataName || coin.metadataSymbol || 'Metadata unavailable'}</b>
+                      <b><CoinLabel name={coin.alias || coin.metadataName || coin.metadataSymbol || 'Metadata unavailable'} imageUrl={coin.metadataImageUrl} size={32} /></b>
                     </div>
                     {coin.metadataName && coin.metadataSymbol && (
                       <small className="watchlist-coin-symbol">{coin.metadataSymbol}</small>
@@ -327,7 +357,7 @@ export function WatchlistCatalog() {
       <section className="catalog-section" aria-labelledby="watchlist-traders-heading">
         <header className="catalog-section-heading">
           <div><UserRound size={18} /><h2 id="watchlist-traders-heading">Traders</h2></div>
-          <span>{traderSearch.trim() ? `${filteredPeople.length} of ${catalog.people.length} shown` : `${catalog.people.length} saved`}</span>
+          <span>{traderSearch.trim() ? `${filteredPeople.length + filteredLegacyProfiles.length} of ${catalog.people.length + legacyProfiles.length} shown` : `${catalog.people.length + legacyProfiles.length} saved`}</span>
         </header>
         {showCreateTrader && (
           <form className="watchlist-add-trader-form" onSubmit={(event) => void createTrader(event)}>
@@ -358,12 +388,13 @@ export function WatchlistCatalog() {
             <Search size={16} aria-hidden="true" />
             <input
               type="search"
-              aria-label="Search Traders by name"
-              placeholder="Search Traders by name…"
+              aria-label="Search saved Traders by name or handle"
+              placeholder="Search saved Traders by name or handle…"
               value={traderSearch}
               onChange={(event) => setTraderSearch(event.target.value)}
             />
           </label>
+          <Link className="subtle-button watchlist-find-trader" href="/discover?mode=trader">Find a Trader</Link>
           {!showCreateTrader && (
             <button
               type="button"
@@ -391,8 +422,8 @@ export function WatchlistCatalog() {
                 onDelete={() => runMutation(
                   `/backend/api/v1/watchlist/people/${person.id}`,
                   'DELETE',
-                  { walletLabels: Object.fromEntries(person.wallets.map((wallet) => [wallet.id, wallet.address])) },
-                  'Trader removed. Its wallets are now standalone.',
+                  {},
+                  'Trader and linked wallets removed from your watchlist.',
                 )}
                 onDeleteWallet={(wallet) => runMutation(
                   `/backend/api/v1/watchlist/wallets/${wallet.id}`,
@@ -403,13 +434,13 @@ export function WatchlistCatalog() {
               />
             ))}
           </div>
-        ) : (
+        ) : !filteredLegacyProfiles.length ? (
           <p className="catalog-empty">
-            {catalog.people.length
+            {catalog.people.length + legacyProfiles.length
               ? 'No Traders match this search.'
-              : 'No Traders saved yet. Create one by name or add a wallet to a Trader from Lookup.'}
+              : 'No Traders saved yet. Find a profile in Lookup or create a Trader by name.'}
           </p>
-        )}
+        ) : null}
       </section>
 
       {filteredLegacyProfiles.length > 0 && (
@@ -424,7 +455,7 @@ export function WatchlistCatalog() {
                 <div className="watchlist-card-content">
                   <div className="catalog-card-title">
                     <b>{entry.label || entry.subject}</b>
-                    <span className="watchlist-entry-type">{entry.kind.toUpperCase()}</span>
+                    <TraderSourceMark source={entry.kind} />
                   </div>
                   <div className="watchlist-address-detail">
                     <span>Profile</span>
@@ -554,34 +585,6 @@ export function WatchlistCatalog() {
       </section>
       )}
 
-      {activeCategory === 'trader-profile' && (
-        <section className="catalog-section" aria-labelledby="watchlist-coming-soon-heading">
-          <header className="catalog-section-heading">
-            <div><Clock3 size={18} /><h2 id="watchlist-coming-soon-heading">Trader profile tracking</h2></div>
-            <span>Coming soon</span>
-          </header>
-          <div className="watchlist-coming-soon-banner" role="status">
-            <span className="watchlist-coming-soon-icon"><Clock3 size={17} /></span>
-            <div>
-              <strong>FOMO and Pump.fun are coming to Watchlist</strong>
-              <p>Trader profile discovery and tracking for both platforms is coming soon.</p>
-            </div>
-            <span className="provider-soon-badge">Coming soon</span>
-          </div>
-          <div className="provider-tabs network-tabs trader-provider-tabs watchlist-coming-soon-grid" aria-label="Coming soon trader platforms">
-            <button type="button" className="provider-tab" disabled>
-              <img src="/fomo-logo.png" alt="" className="provider-tab-logo" />
-              <span className="network-option-copy"><b>FOMO</b><small>Trader profiles</small></span>
-              <span className="provider-soon-badge">Soon</span>
-            </button>
-            <button type="button" className="provider-tab" disabled>
-              <img src="/pumpfun-logo.png" alt="" className="provider-tab-logo" />
-              <span className="network-option-copy"><b>Pump.fun</b><small>Trader profiles</small></span>
-              <span className="provider-soon-badge">Soon</span>
-            </button>
-          </div>
-        </section>
-      )}
     </div>
   );
 }
@@ -613,8 +616,9 @@ function TraderCard({
       <div className="watchlist-card-content">
         <div className="watchlist-trader-heading">
           <div className="catalog-card-title">
+            <TraderAvatar name={person.name} avatarUrl={person.avatarUrl} size={34} />
             <b>{person.name}</b>
-            <span className="watchlist-entry-type">Trader</span>
+            <TraderSourceMark source={person.source} />
           </div>
           {!editingName && !confirmingDelete && (
             <div className="watchlist-trader-actions">
@@ -641,6 +645,10 @@ function TraderCard({
             </div>
           )}
         </div>
+        {person.providerHandle && <div className="watchlist-provider-handle">
+          <span>{traderSourceLabel(person.source)} handle</span>
+          <code>@{person.providerHandle}</code>
+        </div>}
         {editingName && (
           <form className="watchlist-rename-form" onSubmit={(event) => void submitRename(event)}>
             <label htmlFor={`rename-trader-${person.id}`}>Trader name</label>
@@ -670,22 +678,7 @@ function TraderCard({
           </form>
         )}
         {confirmingDelete && (
-          <div className="watchlist-delete-confirm watchlist-trader-delete-confirm" role="group" aria-label="Confirm delete trader">
-            <small>Remove this Trader? Its wallets will be kept as standalone wallets.</small>
-            <div className="watchlist-item-actions">
-              <button
-                className="text-button danger-text"
-                type="button"
-                onClick={async () => { if (await onDelete()) setConfirmingDelete(false); }}
-                disabled={busy}
-              >
-                {busy ? 'Deleting…' : 'Confirm delete'}
-              </button>
-              <button className="text-button" type="button" onClick={() => setConfirmingDelete(false)} disabled={busy}>
-                Cancel
-              </button>
-            </div>
-          </div>
+          <DeleteConfirmation label="Delete trader" confirmation="Permanently remove this Trader and all its linked wallets from your watchlist?" busy={busy} onConfirm={onDelete} onClose={() => setConfirmingDelete(false)} />
         )}
         {person.wallets.length ? (
           <div className="watchlist-linked-wallets">
@@ -746,19 +739,38 @@ function DeleteControl({
       </button>
     );
 
+  return <DeleteConfirmation label={label} confirmation={confirmation} busy={busy} onConfirm={onConfirm} onClose={() => setConfirming(false)} />;
+}
+
+function DeleteConfirmation({ label, confirmation, busy, onConfirm, onClose }: {
+  label: string; confirmation: string; busy: boolean; onConfirm: () => Promise<boolean>; onClose: () => void;
+}) {
+  const [error, setError] = useState<Error | null>(null);
+  const action = error instanceof CatalogMutationError ? error.action : undefined;
+  const resource = label === 'Delete trader' ? 'Trader' : label.replace(/^Delete /, '');
+  async function confirm() {
+    setError(null);
+    try { if (await onConfirm()) onClose(); }
+    catch (cause) { setError(cause instanceof Error ? cause : new Error('Please try again.')); }
+  }
   return (
-    <div className="watchlist-delete-confirm" role="group" aria-label={`Confirm ${label.toLowerCase()}`}>
-      <small>{confirmation}</small>
+    <div className={`watchlist-delete-confirm${label === 'Delete trader' ? ' watchlist-trader-delete-confirm' : ''}${error ? ' has-error' : ''}`} role="group" aria-label={`Confirm ${label.toLowerCase()}`}>
+      {error ? <div className="delete-confirm-error" role="alert">
+        <TriangleAlert size={20} aria-hidden="true" />
+        <div><b>Can’t delete this {resource}</b><p>{error.message}</p></div>
+      </div> : <small>{confirmation}</small>}
       <div className="watchlist-item-actions">
+        {action ? <Link className="delete-alerts-link" href={action.href}>{action.label}</Link> : (
         <button
           className="text-button danger-text"
           type="button"
-          onClick={async () => { if (await onConfirm()) setConfirming(false); }}
+          onClick={() => void confirm()}
           disabled={busy}
         >
           {busy ? 'Deleting…' : 'Confirm delete'}
         </button>
-        <button className="text-button" type="button" onClick={() => setConfirming(false)} disabled={busy}>
+        )}
+        <button className="text-button" type="button" onClick={onClose} disabled={busy}>
           Cancel
         </button>
       </div>

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import ForceGraph2D from 'react-force-graph-2d';
+import { normalizeImageUrl } from '@cti/shared/image-urls';
 
 type TraderNode = {
   id: string;
@@ -19,6 +20,7 @@ type TokenNode = {
   type: 'token';
   label: string;
   tokenAddress: string;
+  imageUrl?: string | null;
   totalValueUsd: number;
   x?: number;
   y?: number;
@@ -54,6 +56,7 @@ function drawNode(
   node: GraphNode,
   ctx: CanvasRenderingContext2D,
   globalScale: number,
+  logo?: HTMLImageElement,
 ) {
   const x = node.x ?? 0;
   const y = node.y ?? 0;
@@ -82,7 +85,12 @@ function drawNode(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = 'rgba(255,255,255,0.92)';
-  ctx.fillText(innerText, x, y);
+  if (logo) {
+    ctx.save();
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.clip();
+    ctx.drawImage(logo, x - r, y - r, r * 2, r * 2);
+    ctx.restore();
+  } else ctx.fillText(innerText, x, y);
 
   // Label below
   const labelSize = Math.max(5, 7 / Math.max(globalScale, 0.5));
@@ -105,6 +113,21 @@ export default function WatchlistGraph() {
   const [data, setData] = useState<GraphData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [logos, setLogos] = useState<Map<string, HTMLImageElement>>(() => new Map());
+
+  useEffect(() => {
+    let cancelled = false;
+    const urls = new Set(data?.nodes.flatMap((node) => node.type === 'token' && node.imageUrl ? [node.imageUrl] : []) ?? []);
+    for (const url of urls) {
+      const imageUrl = normalizeImageUrl(url);
+      if (!imageUrl) continue;
+      const image = new Image();
+      image.referrerPolicy = 'no-referrer';
+      image.onload = () => { if (!cancelled) setLogos((current) => new Map([...current, [url, image]])); };
+      image.src = imageUrl;
+    }
+    return () => { cancelled = true; };
+  }, [data]);
 
   // Measure container
   useEffect(() => {
@@ -154,8 +177,8 @@ export default function WatchlistGraph() {
 
   const nodeCanvasObject = useCallback(
     (node: GraphNode, ctx: CanvasRenderingContext2D, globalScale: number) =>
-      drawNode(node, ctx, globalScale),
-    [],
+      drawNode(node, ctx, globalScale, node.type === 'token' && node.imageUrl ? logos.get(node.imageUrl) : undefined),
+    [logos],
   );
 
   const getLinkColor = useCallback(

@@ -47,9 +47,102 @@ function jsonResponse(payload: unknown, status = 200) {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/alerts');
 });
 
 describe('ComboWatchlists', () => {
+  it('hides unused filters in the empty state and opens the first-alert form from its primary action', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/watchlist/catalog') ? jsonResponse({ data: catalog }) : jsonResponse({ data: [] })));
+    render(<ComboWatchlists />);
+    expect(await screen.findByText('No saved alerts yet')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Filter saved alerts' })).toBeNull();
+    expect(screen.queryByText('0 of 0 saved alerts shown')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Create your first alert' }));
+    expect(screen.getByRole('textbox', { name: 'Alert name' })).toBeTruthy();
+    expect(screen.queryByText('No saved alerts yet')).toBeNull();
+  });
+
+  it('requires confirmation before deleting an alert and allows cancelling', async () => {
+    let alerts = [{
+      id: 'delete-me', name: 'Delete test', holderThresholdMode: 'any', holderThresholdK: null,
+      coinThresholdMode: 'any', coinThresholdK: null, emailEnabled: false, telegramEnabled: false,
+      isActive: false, evaluationStatus: 'determinate', freshness: 'fresh', matchedCoinCount: 0,
+      matchCounts: null, lastFreshObservationAt: null, people: [], wallets: [], coins: [], events: [],
+    }];
+    const deletes = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/watchlist/catalog')) return jsonResponse({ data: catalog });
+      if (String(input).endsWith('/watchlist/combos')) return jsonResponse({ data: alerts });
+      if (String(input).endsWith('/auth/csrf')) return jsonResponse({ data: { csrfToken: 'csrf' } });
+      if (init?.method === 'DELETE') { deletes(); alerts = []; return new Response(null, { status: 204 }); }
+      return jsonResponse({ data: {} });
+    }));
+    render(<ComboWatchlists />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete alert Delete test' }));
+    const confirmation = screen.getByRole('group', { name: 'Confirm delete alert Delete test' });
+    expect(within(confirmation).getByText(/permanently remove the alert and its history/)).toBeTruthy();
+    expect(deletes).not.toHaveBeenCalled();
+    fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('group', { name: 'Confirm delete alert Delete test' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete alert Delete test' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }));
+    expect(await screen.findByText('Saved alert deleted.')).toBeTruthy();
+    expect(deletes).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('No saved alerts yet')).toBeTruthy();
+  });
+  it('filters saved alerts by included coin and Trader, combines filters, and accepts preselection', async () => {
+    const otherCoin = { ...catalog.coins[0], id: 'coin-2', alias: 'Other coin' };
+    const otherTrader = { id: 'person-2', name: 'Other Trader', source: 'pumpfun', wallets: [] };
+    const base = {
+      holderThresholdMode: 'any', holderThresholdK: null, coinThresholdMode: 'any', coinThresholdK: null,
+      emailEnabled: false, telegramEnabled: false, isActive: false, evaluationStatus: 'determinate',
+      freshness: 'fresh', matchedCoinCount: 0, matchCounts: null, lastFreshObservationAt: null,
+      wallets: [], events: [],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/watchlist/catalog')) return jsonResponse({ data: { ...catalog, people: [...catalog.people, otherTrader], coins: [...catalog.coins, otherCoin] } });
+      if (String(input).endsWith('/watchlist/combos')) return jsonResponse({ data: [
+        { ...base, id: 'a', name: 'Coin one Ada alert', people: [{ person: catalog.people[0] }], coins: [{ coin: catalog.coins[0] }] },
+        { ...base, id: 'b', name: 'Coin one other alert', people: [{ person: otherTrader }], coins: [{ coin: catalog.coins[0] }], enabled: false },
+        { ...base, id: 'c', name: 'Coin two Ada alert', people: [{ person: catalog.people[0] }], coins: [{ coin: otherCoin }] },
+      ] });
+      return jsonResponse({ data: {} });
+    }));
+    const { rerender } = render(<ComboWatchlists initialFilters={{ coinId: 'coin-1' }} />);
+    expect(await screen.findByRole('button', { name: 'Expand alert Coin one Ada alert' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Expand alert Coin one other alert' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Expand alert Coin two Ada alert' })).toBeNull();
+    expect((screen.getByRole('combobox', { name: 'Filter alerts by coin' }) as HTMLSelectElement).value).toBe('coin-1');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter alerts by Trader' }), { target: { value: 'person-1' } });
+    expect(screen.queryByRole('button', { name: 'Expand alert Coin one other alert' })).toBeNull();
+    expect(screen.getByText('1 of 3 saved alerts shown')).toBeTruthy();
+    expect(new URL(window.location.href).searchParams.get('traderId')).toBe('person-1');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter alerts by coin' }), { target: { value: 'coin-2' } });
+    expect(screen.getByRole('button', { name: 'Expand alert Coin two Ada alert' })).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter alerts by Trader' }), { target: { value: 'person-2' } });
+    expect(screen.getByText('No alerts match these filters')).toBeTruthy();
+    expect(screen.getByText('No saved alert includes both “Other coin” and “Other Trader”.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByText('3 of 3 saved alerts shown')).toBeTruthy();
+    expect(new URL(window.location.href).searchParams.has('coinId')).toBe(false);
+    rerender(<ComboWatchlists initialFilters={{ traderId: 'person-2' }} />);
+    await waitFor(() => expect((screen.getByRole('combobox', { name: 'Filter alerts by Trader' }) as HTMLSelectElement).value).toBe('person-2'));
+    expect(screen.getByRole('button', { name: 'Expand alert Coin one other alert' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Expand alert Coin one Ada alert' })).toBeNull();
+  });
+  it.each(['coin', 'trader'] as const)('shows a clear no-usage card for a selected %s', async (kind) => {
+    const base = { holderThresholdMode: 'any', holderThresholdK: null, coinThresholdMode: 'any', coinThresholdK: null, emailEnabled: false, telegramEnabled: false, isActive: false, evaluationStatus: 'determinate', freshness: 'fresh', matchedCoinCount: 0, matchCounts: null, lastFreshObservationAt: null, wallets: [], events: [], people: [], coins: [] };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/watchlist/catalog')) return jsonResponse({ data: catalog });
+      if (String(input).endsWith('/watchlist/combos')) return jsonResponse({ data: [{ ...base, id: 'other', name: 'Unrelated alert' }] });
+      return jsonResponse({ data: {} });
+    }));
+    render(<ComboWatchlists initialFilters={kind === 'coin' ? { coinId: 'coin-1' } : { traderId: 'person-1' }} />);
+    expect(await screen.findByText(kind === 'coin' ? 'No alerts use this coin' : 'No alerts use this Trader')).toBeTruthy();
+    expect(screen.getByText(kind === 'coin' ? '“Example token” isn’t included in any saved alert.' : '“Ada grouping” isn’t included in any saved alert.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all alerts' }));
+    expect(screen.getByRole('button', { name: 'Expand alert Unrelated alert' })).toBeTruthy();
+  });
   it('creates a saved alert with distinct holder and coin thresholds', async () => {
     const fetchMock = vi.fn(
       async (input: URL | RequestInfo, init?: RequestInit) => {
@@ -97,7 +190,7 @@ describe('ComboWatchlists', () => {
     const walletOption = within(form!).getByLabelText(/Solo wallet/).closest('label');
     expect(walletOption?.querySelector('.combo-holder-network svg, .combo-holder-network img')).not.toBeNull();
     const coinOption = within(form!).getByLabelText(/Example token/).closest('label');
-    expect(coinOption?.querySelector('.combo-coin-option-name svg, .combo-coin-option-name img')).toBeNull();
+    expect(coinOption?.querySelector('.combo-coin-option-name .coin-icon')).not.toBeNull();
     expect(coinOption?.querySelector('.combo-coin-network svg, .combo-coin-network img')).not.toBeNull();
     fireEvent.change(within(form!).getByLabelText('Holder threshold'), {
       target: { value: 'k_of_n' },
@@ -179,6 +272,7 @@ describe('ComboWatchlists', () => {
     render(<ComboWatchlists />);
 
     expect(await screen.findByText('Stale holdings · last match active')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand alert Example combo' }));
     expect(screen.queryByRole('button', { name: 'View parameters for Example combo' })).toBeNull();
     expect(screen.getByText('Holder match')).toBeTruthy();
     expect(screen.getByText(/Wallet holdings are older than 15 minutes/)).toBeTruthy();
@@ -208,10 +302,42 @@ describe('ComboWatchlists', () => {
     expect(screen.getByText(/every scheduler check while the alert remains matched \(5 min\)/)).toBeTruthy();
   });
 
+  it('explains holder and coin thresholds and separates per-coin results from selected targets', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: URL | RequestInfo) => {
+      const url = String(input);
+      if (url === '/backend/api/v1/watchlist/catalog') return jsonResponse({ data: catalog });
+      if (url === '/backend/api/v1/watchlist/combos') return jsonResponse({ data: [{
+        id: 'readable-rule', name: 'Readable rule',
+        holderThresholdMode: 'k_of_n', holderThresholdK: 2,
+        coinThresholdMode: 'all', coinThresholdK: null,
+        notificationFrequency: 'limited', notificationLimit: 3,
+        emailEnabled: false, telegramEnabled: false,
+        isActive: true, evaluationStatus: 'determinate', freshness: 'fresh',
+        matchedCoinCount: 1,
+        matchCounts: [{ coinId: catalog.coins[0]!.id, matchedHolders: 2, requiredHolders: 2, qualifies: true }],
+        lastFreshObservationAt: null,
+        people: [{ person: { id: 'person-1', name: 'Ada grouping' } }],
+        wallets: [{ wallet: catalog.wallets[0] }],
+        coins: [{ coin: catalog.coins[0] }], events: [],
+      }] });
+      return jsonResponse({ data: {} });
+    }));
+    render(<ComboWatchlists />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand alert Readable rule' }));
+    const rule = await screen.findByRole('region', { name: 'Rule overview for Readable rule' });
+    expect(within(rule).getByText('of 2 selected holders')).toBeTruthy();
+    expect(within(rule).getByText('Every selected coin must meet the holder rule.')).toBeTruthy();
+    expect(within(rule).getByText('First 3 checks')).toBeTruthy();
+    expect(within(rule).getByText('Rule is matching')).toBeTruthy();
+    expect(within(rule).getByText('Qualifies')).toBeTruthy();
+    expect(within(rule).getByText(/holders matched · 2 required/)).toBeTruthy();
+  });
+
   it('previews alert targets and lets the user enable verified notification channels', async () => {
     const combo = {
       id: 'combo-delivery',
       name: 'Trader buys Example',
+      enabled: true,
       holderThresholdMode: 'any',
       holderThresholdK: null,
       coinThresholdMode: 'any',
@@ -244,6 +370,11 @@ describe('ComboWatchlists', () => {
         } });
       if (url === '/backend/api/v1/auth/csrf')
         return jsonResponse({ data: { csrfToken: 'csrf-delivery' } });
+      if (url === '/backend/api/v1/watchlist/combos/combo-delivery/enabled' && init?.method === 'PATCH') {
+        const update = JSON.parse(String(init.body));
+        Object.assign(combo, update, { isActive: false });
+        return jsonResponse({ data: combo });
+      }
       if (url === '/backend/api/v1/watchlist/combos/combo-delivery/delivery' && init?.method === 'PATCH') {
         const update = JSON.parse(String(init.body)) as Record<string, boolean>;
         deliveryUpdates.push(update);
@@ -255,7 +386,8 @@ describe('ComboWatchlists', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<ComboWatchlists />);
 
-    expect(await screen.findByText('Ada grouping')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Expand alert Trader buys Example' }));
+    expect(screen.getByText('Ada grouping')).toBeTruthy();
     expect(screen.getByText('1 standalone wallet')).toBeTruthy();
     expect(screen.getByText('Example token')).toBeTruthy();
     const email = await screen.findByRole('checkbox', { name: 'Email alerts for Trader buys Example' }) as HTMLInputElement;
@@ -268,6 +400,45 @@ describe('ComboWatchlists', () => {
     fireEvent.click(telegram);
     expect(await screen.findByText('Active: Email · Telegram')).toBeTruthy();
     expect(deliveryUpdates).toEqual([{ emailEnabled: true }, { telegramEnabled: true }]);
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable alert Trader buys Example' }));
+    expect(await screen.findByText('Alert is disabled')).toBeTruthy();
+    expect((screen.getByRole('switch', { name: 'Enable alert Trader buys Example' }) as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByText(/Your setup is saved/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch', { name: 'Enable alert Trader buys Example' }));
+    await waitFor(() => expect((screen.getByRole('switch', { name: 'Enable alert Trader buys Example' }) as HTMLInputElement).checked).toBe(true));
+    expect(screen.queryByText(/enabled\. It will be checked|disabled\. Its setup and history/)).toBeNull();
+  });
+
+  it('starts collapsed and allows multiple saved alerts to expand independently', async () => {
+    const base = {
+      holderThresholdMode: 'any', holderThresholdK: null,
+      coinThresholdMode: 'any', coinThresholdK: null,
+      emailEnabled: false, telegramEnabled: false, isActive: false,
+      evaluationStatus: 'determinate', freshness: 'fresh', matchedCoinCount: 0,
+      matchCounts: null, lastFreshObservationAt: null,
+      people: [], wallets: [], coins: [], events: [],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: URL | RequestInfo) => {
+      if (String(input) === '/backend/api/v1/watchlist/catalog') return jsonResponse({ data: catalog });
+      if (String(input) === '/backend/api/v1/watchlist/combos') return jsonResponse({ data: [
+        { ...base, id: 'first', name: 'First rule' },
+        { ...base, id: 'second', name: 'Second rule' },
+      ] });
+      return jsonResponse({ data: {} });
+    }));
+    render(<ComboWatchlists />);
+    const first = await screen.findByRole('button', { name: 'Expand alert First rule' });
+    const second = screen.getByRole('button', { name: 'Expand alert Second rule' });
+    expect(first.getAttribute('aria-expanded')).toBe('false');
+    expect(second.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('region', { name: 'Rule overview for First rule' })).toBeNull();
+    fireEvent.click(first);
+    fireEvent.click(second);
+    expect(screen.getByRole('region', { name: 'Rule overview for First rule' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Rule overview for Second rule' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse alert First rule' }));
+    expect(screen.queryByRole('region', { name: 'Rule overview for First rule' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Collapse alert Second rule' }).getAttribute('aria-expanded')).toBe('true');
   });
 
   it('disables notification channels until the user verifies email or links Telegram', async () => {
@@ -292,6 +463,7 @@ describe('ComboWatchlists', () => {
     render(<ComboWatchlists />);
 
     expect(await screen.findByText('Locked alert')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand alert Locked alert' }));
     expect((screen.getByRole('checkbox', { name: 'Email alerts for Locked alert' }) as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByRole('checkbox', { name: 'Telegram alerts for Locked alert' }) as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByText(/Verify your contact email in/)).toBeTruthy();

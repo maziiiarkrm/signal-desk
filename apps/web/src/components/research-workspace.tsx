@@ -17,7 +17,6 @@ import {
   Plus,
   Search,
   ShieldCheck,
-  Sparkles,
   UserRound,
   Wallet,
 } from 'lucide-react';
@@ -27,6 +26,9 @@ import { AlertDeliverySettings } from './alert-delivery-settings';
 import { WalletExplorerDataState } from './wallet-explorer-data-state';
 import { AlertsInbox } from './alerts-inbox';
 import { RobinhoodChainLogo, SolLogo } from './network-logos';
+import { TraderPlatformLookup } from './trader-platform-lookup';
+import { TraderAvatar } from './trader-avatar';
+import { CoinLabel, CoinIcon } from './coin-icon';
 
 type Section =
   | 'discover'
@@ -41,6 +43,7 @@ type CoinLookupResult = {
   address: string;
   metadataName: string | null;
   metadataSymbol: string | null;
+  metadataImageUrl?: string | null;
   metadataSource: string | null;
   metadataStatus: string;
   metadataFetchedAt: string;
@@ -84,7 +87,7 @@ const sections: Record<
   watchlist: {
     title: 'Watchlist',
     subtitle: 'Your saved research',
-    description: 'Review saved coins, Traders, and standalone wallets. FOMO and Pump.fun profile tracking is coming soon.',
+    description: 'Review saved coins, Traders, and standalone wallets. FOMO, Pump.fun, and manually created Traders live together here. Find new profiles in Lookup.',
     placeholder: 'Search your watchlist',
   },
   settings: {
@@ -101,11 +104,13 @@ export function ResearchWorkspace({
   identifier,
   walletChain,
   initialLookupMode,
+  initialAlertFilters,
 }: {
   section: Section;
   identifier?: string;
   walletChain?: 'svm' | 'evm';
   initialLookupMode?: LookupMode;
+  initialAlertFilters?: { coinId?: string; traderId?: string };
 }) {
   const router = useRouter();
   const [search, setSearch] = useState(identifier ?? '');
@@ -387,7 +392,7 @@ export function ResearchWorkspace({
                             <div className="coin-lookup-result-heading">
                               <div>
                                 <span className="lookup-result-network">{coinLookup.data.network === 'solana' ? 'Solana token' : 'Robinhood Chain token'}</span>
-                                <h2>{coinLookup.data.metadataName || coinLookup.data.metadataSymbol || 'Token metadata unavailable'}</h2>
+                                <h2><CoinLabel name={coinLookup.data.metadataName || coinLookup.data.metadataSymbol || 'Token metadata unavailable'} imageUrl={coinLookup.data.metadataImageUrl} size={40} /></h2>
                                 {coinLookup.data.metadataName && coinLookup.data.metadataSymbol && (
                                   <span className="lookup-result-symbol">{coinLookup.data.metadataSymbol}</span>
                                 )}
@@ -413,71 +418,7 @@ export function ResearchWorkspace({
                         )}
                       </>
                     ) : lookupMode === 'trader' ? (
-                      <>
-                        <div className="provider-tabs network-tabs trader-provider-tabs">
-                          <button
-                            type="button"
-                            className="provider-tab"
-                            disabled
-                          >
-                            <img src="/fomo-logo.png" alt="" className="provider-tab-logo" />
-                            <span className="network-option-copy">
-                              <b>FOMO</b>
-                              <small>Trader profiles</small>
-                            </span>
-                            <span className="provider-soon-badge">Soon</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="provider-tab"
-                            disabled
-                          >
-                            <img src="/pumpfun-logo.png" alt="" className="provider-tab-logo" />
-                            <span className="network-option-copy">
-                              <b>Pump.fun</b>
-                              <small>Trader profiles</small>
-                            </span>
-                            <span className="provider-soon-badge">Soon</span>
-                          </button>
-                        </div>
-                        <form className="discover-search-form" onSubmit={submitSearch}>
-                          <Search size={16} />
-                          <input
-                            aria-label="Search FOMO trader handle"
-                            placeholder="Search FOMO trader handle…"
-                            value={search}
-                            disabled
-                            onChange={(event) => {
-                              setSearch(event.target.value);
-                              setSearchError('');
-                            }}
-                          />
-                          <button type="submit" disabled>
-                            Search
-                          </button>
-                        </form>
-                        <div className="lookup-coming-soon" role="status">
-                          <div className="lookup-coming-soon-icon">
-                            <Sparkles size={18} />
-                          </div>
-                          <div className="lookup-coming-soon-copy">
-                            <span className="lookup-coming-soon-kicker">Coming soon</span>
-                            <h2>Trader discovery is on the way</h2>
-                            <p>
-                              FOMO and Pump.fun profile search will be available here. Wallet lookup is ready now.
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            className="lookup-coming-soon-action"
-                            onClick={() => selectLookupMode('wallet')}
-                          >
-                            <Wallet size={15} />
-                            <span>Look up a wallet</span>
-                            <ArrowRight size={15} />
-                          </button>
-                        </div>
-                      </>
+                      <TraderPlatformLookup />
                     ) : lookupMode === 'wallet' ? (
                       <>
                         <div className="provider-tabs network-tabs" role="group" aria-label="Select network">
@@ -606,7 +547,7 @@ export function ResearchWorkspace({
                             <div className="coin-lookup-result-heading">
                               <div>
                                 <span className="lookup-result-network">{coinLookup.data.network === 'solana' ? 'Solana token' : 'Robinhood Chain token'}</span>
-                                <h2>{coinLookup.data.metadataName || coinLookup.data.metadataSymbol || 'Token metadata unavailable'}</h2>
+                                <h2><CoinLabel name={coinLookup.data.metadataName || coinLookup.data.metadataSymbol || 'Token metadata unavailable'} imageUrl={coinLookup.data.metadataImageUrl} size={40} /></h2>
                                 {coinLookup.data.metadataName && coinLookup.data.metadataSymbol && (
                                   <span className="lookup-result-symbol">{coinLookup.data.metadataSymbol}</span>
                                 )}
@@ -719,7 +660,7 @@ export function ResearchWorkspace({
               {section === 'watchlist' ? (
                 <WatchlistCatalog />
               ) : section === 'alerts' ? (
-                <AlertsInbox />
+                <AlertsInbox initialFilters={initialAlertFilters} />
               ) : section === 'discover' ? null : (
                 endpoint ? (
                   section === 'wallet' ? (
@@ -751,14 +692,6 @@ export function ResearchWorkspace({
                         : 'Search public profiles · read-only research'}
                   </span>
                 </div>
-              ) : section !== 'alerts' ? (
-                <section className="panel provenance">
-                  <b>Data integrity</b>
-                  <span>
-                    Empty state · no sample activity or estimated performance is
-                    shown.
-                  </span>
-                </section>
               ) : null}
             </>
           )}
@@ -803,7 +736,6 @@ function LookupModeTabs({
         onClick={() => onSelect('trader')}
       >
         <span>Trader profile</span>
-        <span className="lookup-mode-soon" aria-hidden="true">Coming soon</span>
       </button>
     </div>
   );
@@ -1263,7 +1195,9 @@ function ProviderRecord({ row, index = 0 }: { row: Record<string, unknown>; inde
   return (
     <article className="panel provider-record" style={{ '--idx': index } as CSSProperties}>
       <div className="provider-record-avatar">
-        {typeof row.avatarUrl === 'string' ? (
+        {typeof token.address === 'string' || typeof row.tokenAddress === 'string' ? (
+          <CoinIcon name={label} imageUrl={displayText(token.imageUrl) ?? displayText(token.image_uri) ?? displayText(row.coinImageUrl)} size={32} />
+        ) : typeof row.avatarUrl === 'string' ? (
           <img src={row.avatarUrl} alt="" width={32} height={32} />
         ) : (
           <Activity size={16} />
@@ -1307,7 +1241,7 @@ function SaveResearchButton({
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState('');
   const [walletSaveView, setWalletSaveView] = useState<'choices' | 'traders' | 'create'>('choices');
-  const [traders, setTraders] = useState<Array<{ id: string; name: string; walletCount: number }>>([]);
+  const [traders, setTraders] = useState<Array<{ id: string; name: string; avatarUrl?: string | null; walletCount: number }>>([]);
   const [tradersLoading, setTradersLoading] = useState(false);
   const [traderFilter, setTraderFilter] = useState('');
   const [traderName, setTraderName] = useState('');
@@ -1353,11 +1287,12 @@ function SaveResearchButton({
         throw new Error(error.message ?? `Could not load traders (HTTP ${response.status}).`);
       }
       const payload = (await response.json()) as {
-        data?: { people?: Array<{ id: string; name: string; wallets?: unknown[] }> };
+        data?: { people?: Array<{ id: string; name: string; avatarUrl?: string | null; wallets?: unknown[] }> };
       };
       setTraders((payload.data?.people ?? []).map((trader) => ({
         id: trader.id,
         name: trader.name,
+        avatarUrl: trader.avatarUrl,
         walletCount: trader.wallets?.length ?? 0,
       })));
     } catch (error) {
@@ -1522,7 +1457,7 @@ function SaveResearchButton({
                       })}
                     >
                       <span className="wallet-save-trader-avatar" aria-hidden="true">
-                        {trader.name.trim().slice(0, 1).toUpperCase() || <UserRound size={16} />}
+                        <TraderAvatar name={trader.name} avatarUrl={trader.avatarUrl} size={30} />
                       </span>
                       <span className="wallet-save-trader-copy">
                         <strong title={trader.name}>{trader.name}</strong>

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ResearchWorkspace } from './research-workspace.js';
 
@@ -189,7 +189,7 @@ describe('unified research lookup', () => {
     await waitFor(() => expect(router.push).toHaveBeenCalledWith('/discover?mode=trader'));
   });
 
-  it('shows trader profile as coming soon and offers wallet lookup while disabling provider search', () => {
+  it('offers the same Trader search interface for FOMO and Pump.fun', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,
       json: async () => ({ providers: {} }),
@@ -197,14 +197,22 @@ describe('unified research lookup', () => {
     render(<ResearchWorkspace section="discover" initialLookupMode="trader" />);
 
     expect(screen.getByRole('button', { name: 'Trader profile' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: /^FOMO/ }).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByRole('button', { name: /^Pump.fun/ }).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByRole('textbox', { name: 'Search FOMO trader handle' }).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByRole('button', { name: 'Search' }).hasAttribute('disabled')).toBe(true);
-    expect(screen.getByRole('heading', { name: 'Trader discovery is on the way' })).toBeTruthy();
-    expect(screen.getAllByText('Coming soon').length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole('button', { name: /Look up a wallet/ }));
-    expect(screen.getByRole('textbox', { name: 'Paste Solana wallet address' })).toBeTruthy();
+    expect(within(screen.getByRole('button', { name: 'Trader profile' })).queryByText(/coming soon/i)).toBeNull();
+    expect(screen.getByRole('button', { name: /^FOMO/ }).hasAttribute('disabled')).toBe(false);
+    expect(within(screen.getByRole('button', { name: /^FOMO/ })).queryByText(/coming soon/i)).toBeNull();
+    expect(screen.getByRole('button', { name: /^Pump.fun/ }).hasAttribute('disabled')).toBe(false);
+    expect(screen.queryByText('Coming soon')).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Search FOMO trader handle' }).hasAttribute('disabled')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Search' }).hasAttribute('disabled')).toBe(false);
+    expect(screen.getByRole('region', { name: 'FOMO profile search' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Pump.fun/ }));
+    expect(screen.getByRole('button', { name: /^Pump.fun/ }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('region', { name: 'Pump.fun profile search' })).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Search FOMO trader handle' })).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Search Pump.fun trader handle' })).toBeTruthy();
+    expect(screen.queryByText('Monitor Pump.fun wallets and tokens')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^FOMO/ }));
+    expect(screen.getByRole('region', { name: 'FOMO profile search' })).toBeTruthy();
   });
 
   it('explains that saving a wallet requires signing in rather than reporting a database failure', async () => {

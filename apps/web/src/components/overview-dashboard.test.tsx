@@ -40,7 +40,7 @@ describe('OverviewDashboard', () => {
         payload: {
           matchedCoinCount: 1,
           matchedCoins: [{
-            coinName: 'Pump', coinSymbol: 'PUMP', network: 'solana',
+            coinName: 'Pump', coinSymbol: 'PUMP', coinImageUrl: 'https://example.test/pump.png', network: 'solana',
             holders: [{ holderName: 'Trader Wroyca', quantity: '42.5' }],
           }],
         },
@@ -73,12 +73,13 @@ describe('OverviewDashboard', () => {
         } });
       return Response.json({ data: {} });
     }));
-    render(<OverviewDashboard />);
+    const { container } = render(<OverviewDashboard />);
 
     expect((await screen.findAllByText('Pump Alert')).length).toBeGreaterThan(0);
     expect(screen.getByText('Matching alerts')).toBeTruthy();
     expect(screen.getByText('1 qualifying coin · Every check · 1 min')).toBeTruthy();
     expect(screen.getByText('Pump (PUMP)')).toBeTruthy();
+    expect(container.querySelector('.overview-match-coin .coin-icon img')?.getAttribute('src')).toBe('https://example.test/pump.png');
     expect(screen.getByText(/Trader Wroyca · 42.5 PUMP/)).toBeTruthy();
     expect(screen.getByText('This alert can match, but it cannot notify you.')).toBeTruthy();
     expect(screen.getByRole('link', { name: /Choose channel/ })).toBeTruthy();
