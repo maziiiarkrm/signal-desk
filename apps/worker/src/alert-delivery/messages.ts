@@ -1,14 +1,31 @@
 import { z } from 'zod';
+import { normalizeImageUrl } from '@cti/shared';
+
+const ruleSchema = z.object({
+  holderMode: z.enum(['any', 'all', 'k_of_n']),
+  holderK: z.number().int().positive().nullable().optional(),
+  holderCount: z.number().int().positive(),
+  holders: z.array(z.string()),
+  coinMode: z.enum(['any', 'all', 'k_of_n']),
+  coinK: z.number().int().positive().nullable().optional(),
+  coinCount: z.number().int().positive(),
+  coins: z.array(z.string()),
+  coinDetails: z.array(z.object({ name: z.string(), imageUrl: z.string().nullable().optional() })).optional(),
+  notificationFrequency: z.enum(['once', 'every_check', 'limited']),
+  notificationLimit: z.number().int().positive().nullable().optional(),
+});
 
 const payloadSchema = z.object({
   template: z.enum(['email_verification', 'holder_activity', 'combo_event']),
   verificationCode: z.string().regex(/^\d{8}$/).optional(),
   expiresAt: z.string().datetime().optional(),
   holderLabel: z.string().max(128).optional(),
+  holderAvatarUrl: z.string().nullable().optional(),
   holderKind: z.enum(['person', 'wallet']).optional(),
   side: z.enum(['buy', 'sell']).optional(),
   amount: z.string().max(128).optional(),
   coinName: z.string().max(191).nullable().optional(),
+  coinImageUrl: z.string().nullable().optional(),
   coinAddress: z.string().max(128).optional(),
   network: z.enum(['solana', 'robinhood']).optional(),
   walletAddress: z.string().max(128).optional(),
@@ -16,6 +33,7 @@ const payloadSchema = z.object({
   comboName: z.string().max(64).optional(),
   eventType: z.enum(['qualified', 'reactivated', 'qualification_reminder', 'activity', 'deactivated']).optional(),
   details: z.unknown().optional(),
+  rule: ruleSchema.optional(),
 });
 
 const comboDetailsSchema = z.object({
@@ -23,11 +41,13 @@ const comboDetailsSchema = z.object({
   matchedCoins: z.array(z.object({
     coinName: z.string().nullable().optional(),
     coinSymbol: z.string().nullable().optional(),
+    coinImageUrl: z.string().nullable().optional(),
     network: z.enum(['solana', 'robinhood']),
     tokenAddress: z.string().optional(),
     qualifies: z.boolean().optional(),
     holders: z.array(z.object({
       holderName: z.string(),
+      holderAvatarUrl: z.string().nullable().optional(),
       holderKind: z.enum(['person', 'wallet']),
       walletAddress: z.string(),
       quantity: z.string(),
@@ -50,6 +70,12 @@ function escapeHtml(value: string) {
     .replaceAll("'", '&#39;');
 }
 
+function emailAvatar(url: string | null | undefined, name: string) {
+  const imageUrl = normalizeImageUrl(url);
+  if (!imageUrl) return '';
+  return `<img src="${escapeHtml(imageUrl)}" alt="${escapeHtml(name)}" width="28" height="28" style="width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px;" />`;
+}
+
 function prettyNetwork(network: 'solana' | 'robinhood') {
   return network === 'solana' ? 'Solana' : 'Robinhood Chain';
 }
@@ -69,7 +95,41 @@ function eventLabel(type: string | undefined) {
   }
 }
 
-function renderComboEvent(comboName: string, eventType: string | undefined, occurredAt: string | undefined, rawDetails: unknown) {
+function ruleSummary(rule: z.infer<typeof ruleSchema>) {
+  const holderRequired = rule.holderMode === 'all' ? rule.holderCount : rule.holderMode === 'k_of_n' ? rule.holderK ?? 1 : 1;
+  const coinRequired = rule.coinMode === 'all' ? rule.coinCount : rule.coinMode === 'k_of_n' ? rule.coinK ?? 1 : 1;
+  return [
+    `At least ${holderRequired} of ${rule.holderCount} selected holders must hold the same coin.`,
+    `At least ${coinRequired} of ${rule.coinCount} selected coins must meet that holder rule.`,
+    `Notices: ${rule.notificationFrequency === 'every_check' ? 'Every qualifying check' : rule.notificationFrequency === 'limited' ? `First ${rule.notificationLimit ?? 1} qualifying checks` : 'Once per qualifying streak'}.`,
+  ];
+}
+
+function readableTime(value: string) {
+  return `${new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(new Date(value))} UTC`;
+}
+
+function compactAddress(value: string) {
+  return value.length > 16 ? `${value.slice(0, 6)}…${value.slice(-4)}` : value;
+}
+
+function traderWalletLink(name: string, address: string, network: 'solana' | 'robinhood') {
+  const valid = network === 'solana'
+    ? /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)
+    : /^0x[a-fA-F0-9]{40}$/.test(address);
+  const label = `<b>${escapeHtml(name)}</b>`;
+  if (!valid) return label;
+  const origin = network === 'solana' ? 'https://solscan.io/account/' : 'https://rh-scan.com/address/';
+  return `<a href="${origin}${encodeURIComponent(address)}">${label}</a>`;
+}
+
+function readableBalance(value: string) {
+  if (!/^\d+(\.\d+)?$/.test(value)) return value;
+  const [whole = '', fraction = ''] = value.split('.');
+  return `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${fraction ? `.${fraction}` : ''}`;
+}
+
+function renderComboEvent(comboName: string, eventType: string | undefined, occurredAt: string | undefined, rawDetails: unknown, rule?: z.infer<typeof ruleSchema>) {
   const parsedDetails = comboDetailsSchema.safeParse(rawDetails);
   const details = parsedDetails.success ? parsedDetails.data : undefined;
   const coins = details?.matchedCoins ?? [];
@@ -81,6 +141,7 @@ function renderComboEvent(comboName: string, eventType: string | undefined, occu
       ? ''
       : `${matchedCoinCount} qualifying ${matchedCoinCount === 1 ? 'coin' : 'coins'}`,
   ];
+  if (rule) lines.push('', 'Your alert rule', ...ruleSummary(rule), `Selected holders: ${rule.holders.join(', ')}`, `Selected coins: ${rule.coins.join(', ')}`);
 
   if (coins.length) {
     lines.push('', 'Matched holdings');
@@ -101,8 +162,8 @@ function renderComboEvent(comboName: string, eventType: string | undefined, occu
       }
     }
   }
-  if (occurredAt) lines.push('', `Observed: ${new Date(occurredAt).toISOString()}`);
-  const text = lines.filter(Boolean).join('\n');
+  if (occurredAt) lines.push('', `Observed: ${readableTime(occurredAt)}`);
+  const text = lines.join('\n');
   const coinCards = coins.map((coin) => {
     const coinLabel = coin.coinName || coin.coinSymbol || coin.tokenAddress || 'Selected coin';
     const symbolSuffix = coin.coinSymbol && coin.coinSymbol !== coinLabel
@@ -113,7 +174,7 @@ function renderComboEvent(comboName: string, eventType: string | undefined, occu
         ? `Trader ${holder.holderName}`
         : holder.holderName;
       return `<tr>
-        <td style="padding:10px 8px;border-top:1px solid #e8ecea;color:#1e2a24;font-size:13px;">${escapeHtml(holderLabel)}</td>
+        <td style="padding:10px 8px;border-top:1px solid #e8ecea;color:#1e2a24;font-size:13px;">${emailAvatar(holder.holderAvatarUrl, holderLabel)}${escapeHtml(holderLabel)}</td>
         <td style="padding:10px 8px;border-top:1px solid #e8ecea;color:#1e2a24;font-size:13px;white-space:nowrap;">${escapeHtml(holder.quantity)} ${escapeHtml(coin.coinSymbol || coinLabel)}</td>
         <td style="padding:10px 8px;border-top:1px solid #e8ecea;color:#53615a;font-family:monospace;font-size:11px;word-break:break-all;">${escapeHtml(holder.walletAddress)}</td>
       </tr>`;
@@ -123,7 +184,7 @@ function renderComboEvent(comboName: string, eventType: string | undefined, occu
       : '<span style="color:#19805a;">Meets holder threshold</span>';
     return `<section style="margin:16px 0 0;padding:16px;border:1px solid #e2e8e4;border-radius:10px;background:#fbfcfb;">
       <p style="margin:0 0 5px;color:#67756d;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;">${escapeHtml(prettyNetwork(coin.network))} · ${thresholdNote}</p>
-      <h2 style="margin:0 0 12px;color:#17211d;font-size:17px;">${escapeHtml(coinLabel + symbolSuffix)}</h2>
+      <h2 style="margin:0 0 12px;color:#17211d;font-size:17px;">${emailAvatar(coin.coinImageUrl, coinLabel)}${escapeHtml(coinLabel + symbolSuffix)}</h2>
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;text-align:left;">
         <thead><tr>
           <th style="padding:7px 8px;color:#748078;font-size:10px;text-transform:uppercase;">Trader / wallet</th>
@@ -138,13 +199,19 @@ function renderComboEvent(comboName: string, eventType: string | undefined, occu
     ? ''
     : `<p style="margin:0 0 12px;color:#53615a;font-size:14px;">${matchedCoinCount} qualifying ${matchedCoinCount === 1 ? 'coin' : 'coins'}</p>`;
   const observed = occurredAt
-    ? `<p style="margin:18px 0 0;color:#7b8780;font-size:11px;">Observed: ${escapeHtml(new Date(occurredAt).toISOString())}</p>`
+    ? `<p style="margin:18px 0 0;color:#7b8780;font-size:11px;">Observed: ${escapeHtml(readableTime(occurredAt))}</p>`
     : '';
+  const ruleCard = rule ? `<section style="margin:16px 0;padding:16px;border:1px solid #dce8d1;border-radius:10px;background:#f6f9f1;">
+    <h2 style="margin:0 0 10px;color:#25825f;font-size:15px;">Your alert rule</h2>
+    ${ruleSummary(rule).map((line) => `<p style="margin:5px 0;color:#33483b;font-size:13px;line-height:1.6;">${escapeHtml(line)}</p>`).join('')}
+    <p style="margin:10px 0 4px;color:#53615a;font-size:12px;line-height:1.6;"><b>Selected holders:</b> ${escapeHtml(rule.holders.join(', '))}</p>
+    <p style="margin:4px 0;color:#53615a;font-size:12px;line-height:1.6;"><b>Selected coins:</b> ${rule.coinDetails?.length ? rule.coinDetails.map((coin) => `${emailAvatar(coin.imageUrl, coin.name)}${escapeHtml(coin.name)}`).join(', ') : escapeHtml(rule.coins.join(', '))}</p>
+  </section>` : '';
   const html = `<div style="margin:0;padding:24px;background:#f2f5f3;color:#17211d;font-family:Arial,Helvetica,sans-serif;">
     <div style="max-width:680px;margin:0 auto;padding:24px;background:#ffffff;border:1px solid #e2e8e4;border-radius:14px;">
       <p style="margin:0 0 8px;color:#25825f;font-size:10px;font-weight:700;letter-spacing:.12em;">SIGNAL DESK · WATCHLIST ALERT</p>
       <h1 style="margin:0 0 14px;font-size:23px;line-height:1.3;">${escapeHtml(title)}</h1>
-      ${summary}${coinCards}${observed}
+      ${summary}${ruleCard}${coinCards}${observed}
     </div>
   </div>`;
   return { subject: title, text, html };
@@ -185,6 +252,7 @@ export function renderEmail(payload: unknown): RenderedEmail {
     ]
       .filter(Boolean)
       .join('\n');
+    html = `<div style="font-family:Arial,Helvetica,sans-serif;color:#17211d;padding:24px;">${emailAvatar(input.holderAvatarUrl, holder)}<b>${escapeHtml(holder)}</b><p>${emailAvatar(input.coinImageUrl, coin)}${escapeHtml(coin)}</p><p style="white-space:pre-line;line-height:1.6;">${escapeHtml(text)}</p></div>`;
   } else {
     const comboName = input.comboName || 'Your combo';
     const rendered = renderComboEvent(
@@ -192,6 +260,7 @@ export function renderEmail(payload: unknown): RenderedEmail {
       input.eventType,
       input.occurredAt,
       input.details,
+      input.rule,
     );
     subject = rendered.subject;
     text = rendered.text;
@@ -261,36 +330,35 @@ export function renderTelegramMessage(payload: unknown) {
   const details = detailsResult.success ? detailsResult.data : undefined;
   const coins = details?.matchedCoins ?? [];
   const event = eventLabel(input.eventType);
-  const eventIcon = input.eventType === 'deactivated'
-    ? '⚠️'
-    : input.eventType === 'activity' || input.eventType === 'qualification_reminder'
-      ? '🔔'
-      : '✅';
   const parts = [
-    `🔔 <b>${escapeHtml(comboName)} · ${escapeHtml(event.toUpperCase())}</b>`,
+    `🔔 <b>${escapeHtml(comboName)}</b>\n${escapeHtml(event.toUpperCase())} · SignalDesk`,
   ];
   let currentLength = parts[0]?.length ?? 0;
   let truncated = false;
   const addBlock = (block: string) => {
-    if (currentLength + block.length + 1 > 3_800) {
+    if (currentLength + block.length + 2 > 3_800) {
       truncated = true;
       return false;
     }
     parts.push(block);
-    currentLength += block.length + 1;
+    currentLength += block.length + 2;
     return true;
   };
 
   if (details?.matchedCoinCount !== undefined) {
-    addBlock(`${eventIcon} <b>${details.matchedCoinCount} qualifying ${details.matchedCoinCount === 1 ? 'coin' : 'coins'}</b>`);
+    addBlock(`<b>Result:</b> ${details.matchedCoinCount} qualifying ${details.matchedCoinCount === 1 ? 'coin' : 'coins'}`);
   }
   if (input.occurredAt) {
-    const observed = new Intl.DateTimeFormat('en-GB', {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-      timeZone: 'UTC',
-    }).format(new Date(input.occurredAt));
-    addBlock(`🕒 <i>Observed ${escapeHtml(observed)} UTC</i>`);
+    addBlock(`<i>Observed ${escapeHtml(readableTime(input.occurredAt))}</i>`);
+  }
+  if (input.rule) {
+    const shortList = (values: string[]) => {
+      const text = values.slice(0, 6).map((value) =>
+        /^(0x[a-fA-F0-9]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/.test(value) ? compactAddress(value) : value,
+      ).join(', ');
+      return text + (values.length > 6 ? ` + ${values.length - 6} more` : '');
+    };
+    addBlock(`<b>YOUR ALERT RULE</b>\n${ruleSummary(input.rule).map(escapeHtml).join('\n')}\n\n<b>Watching:</b> ${escapeHtml(shortList(input.rule.holders))}\n<b>Coins:</b> ${escapeHtml(shortList(input.rule.coins))}`);
   }
 
   for (const coin of coins) {
@@ -298,21 +366,19 @@ export function renderTelegramMessage(payload: unknown) {
     const symbol = coin.coinSymbol && coin.coinSymbol !== coinName
       ? ` <code>${escapeHtml(coin.coinSymbol)}</code>`
       : '';
-    const threshold = coin.qualifies === false
-      ? '⚪ Below holder threshold'
-      : '🟢 Meets holder threshold';
-    if (!addBlock(`\n🪙 <b>${escapeHtml(coinName)}</b>${symbol}\n🌐 ${escapeHtml(prettyNetwork(coin.network))} · ${threshold}`)) break;
+    const qualificationNote = coin.qualifies === false ? '\n<i>This coin does not currently qualify.</i>' : '';
+    if (!addBlock(`<b>${escapeHtml(coinName)}</b>${symbol} · ${escapeHtml(prettyNetwork(coin.network))}${qualificationNote}`)) break;
 
-    for (const holder of coin.holders ?? []) {
+    for (const [index, holder] of (coin.holders ?? []).entries()) {
       const holderName = holder.holderKind === 'person'
         ? `Trader ${holder.holderName}`
         : holder.holderName;
-      const amount = `${holder.quantity} ${coin.coinSymbol || coinName}`;
-      if (!addBlock(`👤 <b>${escapeHtml(holderName)}</b>\n💰 ${escapeHtml(amount)}\n👛 <code>${escapeHtml(holder.walletAddress)}</code>`)) break;
+      const amount = `${readableBalance(holder.quantity)} ${coin.coinSymbol || coinName}`;
+      if (!addBlock(`${index + 1}. ${traderWalletLink(holderName, holder.walletAddress, coin.network)}\nBalance: <b>${escapeHtml(amount)}</b>`)) break;
     }
     if (truncated) break;
   }
 
   if (truncated) parts.push('… Additional holdings omitted to fit Telegram’s message limit.');
-  return parts.join('\n');
+  return parts.join('\n\n');
 }

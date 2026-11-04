@@ -33,7 +33,7 @@ describe('app-managed Telegram transport', () => {
     const body = JSON.parse(String(requestInit?.body)) as Record<string, unknown>;
     expect(body.chat_id).toBe('12345');
     expect(body.parse_mode).toBe('HTML');
-    expect(body.text).toContain('<b>Holder + coin · QUALIFIED</b>');
+    expect(body.text).toContain('<b>Holder + coin</b>\nQUALIFIED · SignalDesk');
   });
 
   it('treats a timeout as unknown rather than blindly retrying a possibly sent message', async () => {

@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { renderEmail, renderTelegramMessage } from './messages.js';
 
 describe('alert delivery message templates', () => {
+  it('includes saved coin logos in HTML emails while keeping Telegram text-only', () => {
+    const payload = { template: 'combo_event', comboName: 'Pump alert', eventType: 'qualified', details: { matchedCoins: [{ coinName: 'Pump', coinSymbol: 'PUMP', coinImageUrl: 'https://example.test/pump.png', network: 'solana' }] } };
+    expect(renderEmail(payload).html).toContain('src="https://example.test/pump.png"');
+    expect(renderTelegramMessage(payload)).not.toContain('<img');
+    const activity = renderEmail({ template: 'holder_activity', holderLabel: 'Trader', coinName: 'Pump', coinImageUrl: 'https://example.test/pump.png' });
+    expect(activity.html).toContain('src="https://example.test/pump.png"');
+  });
   it('renders an eight-digit email verification code with its deadline', () => {
     const message = renderEmail({
       template: 'email_verification',
@@ -96,5 +103,55 @@ describe('alert delivery message templates', () => {
       eventType: 'qualification_reminder',
       details: { matchedCoinCount: 1 },
     })).toContain('STILL QUALIFIES');
+  });
+
+  it('includes the saved rule in email and links Telegram Trader names to their wallets', () => {
+    const payload = {
+      template: 'combo_event', comboName: 'PUMP holders', eventType: 'qualified',
+      rule: {
+        holderMode: 'k_of_n', holderK: 2, holderCount: 3,
+        holders: ['Orange', 'Gainzy', '<Narc>'],
+        coinMode: 'all', coinK: null, coinCount: 1, coins: ['Pump (PUMP)'],
+        notificationFrequency: 'once', notificationLimit: null,
+      },
+      details: { matchedCoinCount: 1, matchedCoins: [{
+        coinName: 'Pump', coinSymbol: 'PUMP', network: 'solana', qualifies: true,
+        holders: [{ holderName: 'Orange', holderKind: 'person',
+          holderAvatarUrl: 'https://example.test/orange.png',
+          walletAddress: '11111111111111111111111111111111', quantity: '124241.81394' }],
+      }] },
+    };
+    const email = renderEmail(payload);
+    const telegram = renderTelegramMessage(payload);
+    expect(email.html).toContain('Your alert rule');
+    expect(email.html).toContain('src="https://example.test/orange.png"');
+    expect(email.text).toContain('At least 2 of 3 selected holders must hold the same coin.');
+    expect(email.text).toContain('At least 1 of 1 selected coins must meet that holder rule.');
+    expect(email.html).toContain('&lt;Narc&gt;');
+    expect(telegram).toContain('YOUR ALERT RULE');
+    expect(telegram).toContain('Once per qualifying streak');
+    expect(telegram).toContain('<b>Trader Orange</b></a>');
+    expect(telegram).toContain('Balance: <b>124,241.81394 PUMP</b>');
+    expect(telegram).toContain('https://solscan.io/account/11111111111111111111111111111111');
+    expect(telegram).not.toContain('Wallet:');
+    expect(telegram).not.toContain('Meets holder threshold');
+    expect(telegram).not.toContain('Observed holdings');
+    expect(telegram).not.toContain('👛');
+  });
+
+  it('keeps long Telegram messages bounded without cutting HTML tags', () => {
+    const message = renderTelegramMessage({
+      template: 'combo_event', comboName: 'Many holders', eventType: 'qualified',
+      details: { matchedCoinCount: 1, matchedCoins: [{
+        coinName: 'Pump', coinSymbol: 'PUMP', network: 'solana',
+        holders: Array.from({ length: 100 }, (_, i) => ({
+          holderName: `Holder ${i}`, holderKind: 'person',
+          walletAddress: '11111111111111111111111111111111', quantity: '12345.67',
+        })),
+      }] },
+    });
+    expect(message.length).toBeLessThan(4096);
+    expect(message).toContain('Additional holdings omitted');
+    expect((message.match(/<a /g) ?? []).length).toBe((message.match(/<\/a>/g) ?? []).length);
   });
 });
