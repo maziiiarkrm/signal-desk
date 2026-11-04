@@ -2,6 +2,7 @@ type Fetcher = typeof fetch;
 
 export interface WalletMarketQuote {
   symbol: string | null;
+  imageUrl?: string | null;
   priceUsd: number | null;
   source: string | null;
   observedAt: string | null;
@@ -94,6 +95,8 @@ export class WalletMarketDataResolver {
             const tokenInfo = asRecord(asset.token_info);
             const content = asRecord(asset.content);
             const metadata = asRecord(content?.metadata);
+            const links = asRecord(content?.links);
+            const imageUrl = typeof links?.image === 'string' ? links.image : null;
             const symbol =
               (typeof tokenInfo?.symbol === 'string' && tokenInfo.symbol.trim()) ||
               (typeof metadata?.symbol === 'string' && metadata.symbol.trim()) ||
@@ -105,9 +108,10 @@ export class WalletMarketDataResolver {
                 : null;
             const priceUsd =
               currency === 'USD' ? positiveNumber(priceInfo?.price_per_token) : null;
-            if (symbol || priceUsd) {
+            if (symbol || priceUsd || imageUrl) {
               batchQuotes.set(key, {
                 symbol,
+                imageUrl,
                 priceUsd,
                 source: priceUsd ? 'helius-das' : null,
                 observedAt: priceUsd ? observedAt : null,

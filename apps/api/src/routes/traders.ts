@@ -17,6 +17,7 @@ import { discoverByXHandle, FomoProvider } from '../providers/fomo.js';
 import { isSolanaAddress, PumpFunProvider } from '../providers/pumpfun.js';
 import { isPumpFunApiConfigured } from '../providers/pumpfun-client.js';
 import { isBitqueryConfigured } from '../providers/bitquery.js';
+import { getPumpFomoProfile, searchPumpFomoProfiles } from '../providers/pumpfomo-client.js';
 import {
   findTraderProfile,
   persistDossier,
@@ -34,6 +35,26 @@ export function registerTraderRoutes(
   app: FastifyInstance,
   prisma: PrismaClient,
 ) {
+  app.get('/api/v1/fomo/profiles', async (request) => {
+    const { q } = z.object({ q: z.string().trim().min(1).max(31) }).parse(request.query);
+    return { data: await searchPumpFomoProfiles('fomo', q), source: 'pumpfomo.com' };
+  });
+  app.get('/api/v1/pumpfun/profiles', async (request) => {
+    const { q } = z.object({ q: z.string().trim().min(1).max(65) }).parse(request.query);
+    return { data: await searchPumpFomoProfiles('pumpfun', q), source: 'pumpfomo.com' };
+  });
+  app.get<{ Params: { identifier: string } }>('/api/v1/pumpfun/profiles/:identifier', async (request, reply) => {
+    const identifier = z.string().trim().min(1).max(128).parse(request.params.identifier);
+    const profile = await getPumpFomoProfile('pumpfun', identifier);
+    if (!profile) return reply.status(404).send({ error: { message: 'Pump.fun Trader profile not found.' } });
+    return { data: profile, source: 'pumpfomo.com' };
+  });
+  app.get<{ Params: { identifier: string } }>('/api/v1/fomo/profiles/:identifier', async (request, reply) => {
+    const identifier = z.string().trim().min(1).max(128).parse(request.params.identifier);
+    const profile = await getPumpFomoProfile('fomo', identifier);
+    if (!profile) return reply.status(404).send({ error: { message: 'FOMO Trader profile not found.' } });
+    return { data: profile, source: 'pumpfomo.com' };
+  });
   app.get('/api/v1/traders', async (request) => {
     const query = z
       .object({

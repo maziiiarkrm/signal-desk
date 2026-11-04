@@ -9,16 +9,16 @@ export const traderSummarySchema = z
     displayName: z.string().nullable().optional(),
     twitter: z.string().nullable().optional(),
     avatarUrl: z.string().url().nullable().optional(),
-    verified: z.boolean().optional(),
-    followers: z.number().optional(),
-    following: z.number().optional(),
-    swapCount: z.number().optional(),
-    numTrades: z.number().optional(),
-    totalVolumeUsd: z.number().optional(),
+    verified: z.boolean().nullable().optional(),
+    followers: z.number().nullable().optional(),
+    following: z.number().nullable().optional(),
+    swapCount: z.number().nullable().optional(),
+    numTrades: z.number().nullable().optional(),
+    totalVolumeUsd: z.number().nullable().optional(),
     pnl24hUsd: z.number().nullable().optional(),
     wallets: z
-      .object({ solana: z.string().nullable(), evm: z.string().nullable() })
-      .optional(),
+      .object({ solana: z.string().nullable().optional(), evm: z.string().nullable().optional() })
+      .nullable().optional(),
   })
   .passthrough();
 
@@ -49,7 +49,7 @@ function parseList(data: unknown, label: string) {
 }
 
 export function isFomoConfigured() {
-  return Boolean(process.env.FOMO_API_KEY);
+  return Boolean(process.env.FOMO_API_KEY?.trim());
 }
 
 function retryAfterMilliseconds(value: string | null) {
@@ -62,8 +62,8 @@ function retryAfterMilliseconds(value: string | null) {
 
 // Support both flat provider bodies and the standard { data, meta } envelope.
 export async function fomoGetEnvelope(path: string) {
-  const key = process.env.FOMO_API_KEY;
-  if (!key) throw new ProviderError('FOMO_API_KEY is not configured.', 503);
+  const key = process.env.FOMO_API_KEY?.trim();
+  if (!key) throw new ProviderError('Configure a fomoapi.io FOMO_API_KEY to search Trader profiles.', 503, undefined, false);
   const requestId = randomUUID();
   const base = (
     process.env.FOMO_API_BASE_URL || 'https://api.fomoapi.io'
@@ -78,6 +78,7 @@ export async function fomoGetEnvelope(path: string) {
             accept: 'application/json',
             'x-request-id': requestId,
           },
+          redirect: 'error',
           signal: AbortSignal.timeout(5_000),
         });
       } catch (error) {
@@ -98,7 +99,7 @@ export async function fomoGetEnvelope(path: string) {
         throw new ProviderError(
           `FOMO provider returned HTTP ${response.status}.`,
           response.status,
-          response.status === 429 ? retryAfter : undefined,
+          response.status === 429 || response.status === 503 ? retryAfter : undefined,
         );
       }
       const body: unknown = await response.json();
@@ -149,15 +150,17 @@ function normalizeTraderFields(raw: Record<string, unknown>): Record<string, unk
   return {
     ...raw,
     fomoUserId: raw.userId ?? raw.fomoUserId,
-    avatarUrl: raw.avatar ?? raw.avatarUrl,
+    avatarUrl: raw.profilePictureLink || raw.avatar || raw.avatarUrl || null,
+    bio: raw.description ?? raw.bio,
+    handle: raw.handle ?? raw.userHandle,
     numTrades: typeof raw.trades === 'number' ? raw.trades : raw.numTrades,
-    pnl24hUsd: raw.pnlUsd ?? raw.pnl24hUsd,
+    pnl24hUsd: raw.pnl24hUsd ?? (typeof raw.pnl === 'object' && raw.pnl !== null ? (raw.pnl as Record<string, unknown>)['24h'] : undefined),
     totalVolumeUsd: raw.volumeUsd ?? raw.totalVolumeUsd,
   };
 }
 
 export async function searchFomoTraders(query: string) {
-  const params = new URLSearchParams({ q: query, type: 'traders' });
+  const params = new URLSearchParams({ q: query.trim().replace(/^@/, ''), type: 'traders', limit: '20' });
   const data = await fomoGet(`/v2/search?${params}`);
   const result = z
     .object({
@@ -178,6 +181,7 @@ export async function searchFomoTraders(query: string) {
     );
   return rows.flatMap((r) => {
     if (typeof r !== 'object' || r === null) return [];
+    if ('type' in r && r.type !== 'trader') return [];
     const parsed = traderSummarySchema.safeParse(
       normalizeTraderFields(r as Record<string, unknown>),
     );
@@ -186,7 +190,9 @@ export async function searchFomoTraders(query: string) {
 }
 
 export async function getFomoTrader(handle: string) {
-  const data = await fomoGet(`/v2/users/${encodeURIComponent(handle)}`);
+  const identifier = handle.trim().replace(/^@/, '');
+  const path = z.string().uuid().safeParse(identifier).success ? 'id/' : '';
+  const data = await fomoGet(`/v2/users/${path}${encodeURIComponent(identifier)}`);
   const result = traderSummarySchema
     .extend({
       bio: z.string().nullable().optional(),

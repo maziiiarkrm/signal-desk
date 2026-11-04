@@ -161,7 +161,7 @@ export function registerChainMonitoringRoutes(
           normalizedAddress: true,
           label: true,
           personId: true,
-          person: { select: { name: true } },
+          person: { select: { name: true, avatarUrl: true } },
         },
       });
       if (!trackedWallets.length)
@@ -200,6 +200,7 @@ export function registerChainMonitoringRoutes(
               alias: true,
               metadataName: true,
               metadataSymbol: true,
+              metadataImageUrl: true,
             },
           })
         : [];

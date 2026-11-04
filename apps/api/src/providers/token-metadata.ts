@@ -1,5 +1,6 @@
 import { PublicKey } from '@solana/web3.js';
 import type { WatchlistNetwork } from '@cti/shared';
+import { getPumpFomoCoin, isPumpFomoConfigured } from './pumpfomo-client.js';
 
 export type TokenMetadataStatus =
   | 'resolved'
@@ -10,6 +11,7 @@ export type TokenMetadataStatus =
 export interface TokenMetadataResult {
   name: string | null;
   symbol: string | null;
+  imageUrl?: string | null;
   source: string | null;
   status: TokenMetadataStatus;
   fetchedAt: Date;
@@ -33,12 +35,49 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 export class TokenMetadataResolver {
+  private readonly cache = new Map<string, { result: TokenMetadataResult; expiresAt: number }>();
+  private readonly inFlight = new Map<string, Promise<TokenMetadataResult>>();
   constructor(private readonly fetcher: Fetcher = fetch) {}
 
   async resolve(
     network: WatchlistNetwork,
     address: string,
+    options: { refresh?: boolean } = {},
   ): Promise<TokenMetadataResult> {
+    const key = `${network}:${address}`;
+    const saved = this.cache.get(key);
+    if (!options.refresh && saved && saved.expiresAt > Date.now()) return saved.result;
+    const pending = this.inFlight.get(key);
+    if (pending) return pending;
+    const request = this.resolveUncached(network, address).then((result) => {
+      if (this.cache.size >= 5_000) this.cache.delete(this.cache.keys().next().value!);
+      this.cache.set(key, { result, expiresAt: Date.now() + (result.status === 'resolved' ? 600_000 : 60_000) });
+      return result;
+    }).finally(() => { this.inFlight.delete(key); });
+    this.inFlight.set(key, request);
+    return request;
+  }
+
+  private async resolveUncached(network: WatchlistNetwork, address: string): Promise<TokenMetadataResult> {
+    let coin: Awaited<ReturnType<typeof getPumpFomoCoin>> = null;
+    if (network === 'solana' && isPumpFomoConfigured()) {
+      try { coin = await getPumpFomoCoin(address, this.fetcher); }
+      catch { /* Optional logo enrichment must not prevent RPC lookup or saving. */ }
+      if (coin?.name && coin.symbol)
+        return { ...coin, source: 'pumpfomo.com', status: 'resolved', fetchedAt: new Date() };
+    }
+    const rpc = await this.resolveRpc(network, address);
+    if (!coin) return { ...rpc, imageUrl: null };
+    const name = rpc.name || coin.name;
+    const symbol = rpc.symbol || coin.symbol;
+    return {
+      ...rpc, name, symbol, imageUrl: coin.imageUrl,
+      source: coin.imageUrl || coin.name || coin.symbol ? 'pumpfomo.com' : rpc.source,
+      status: name || symbol ? 'resolved' : rpc.status,
+    };
+  }
+
+  private async resolveRpc(network: WatchlistNetwork, address: string): Promise<TokenMetadataResult> {
     const fetchedAt = new Date();
     const rpcUrl = this.rpcUrl(network);
     if (!rpcUrl)

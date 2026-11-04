@@ -1,0 +1,1 @@
+ALTER TABLE "ComboWatchlist" ADD COLUMN "enabled" BOOLEAN NOT NULL DEFAULT true;

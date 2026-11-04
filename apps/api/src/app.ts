@@ -3,13 +3,14 @@ import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import { ZodError } from 'zod';
 import { PrismaClient } from '@prisma/client';
-import { providerStatus } from '@cti/shared';
+import { providerStatus, type ProviderStatusInfo } from '@cti/shared';
 import { registerAuthRoutes } from './auth.js';
 import { hasEmailProviderCredentials } from './delivery/email-config.js';
 import { FomoProvider } from './providers/fomo.js';
 import { isFomoConfigured } from './providers/fomo-client.js';
 import { PumpFunProvider } from './providers/pumpfun.js';
 import { ProviderError } from './providers/provider-error.js';
+import { isPumpFomoConfigured } from './providers/pumpfomo-client.js';
 import { ApiError } from './errors.js';
 import { hasValidBearer } from './security.js';
 import { registerTraderRoutes } from './routes/traders.js';
@@ -34,6 +35,20 @@ const providerRequests = new Map<
 const RATE_WINDOW_MS = 60_000;
 const MAX_TRACKED_CLIENTS = 50_000;
 
+function traderLookupStatus(legacy: ProviderStatusInfo): ProviderStatusInfo {
+  const configured = isPumpFomoConfigured();
+  const capability = {
+    state: configured ? 'supported' as const : 'plan-gated' as const,
+    note: `Lookup and Watchlist use PumpFomo; requires PUMPFOMO_API_KEY with ${legacy.name === 'fomo' ? 'read:fomo' : 'read:pump'} scope. Other history/monitoring providers are unchanged.`,
+  };
+  return {
+    ...legacy,
+    status: configured && legacy.status === 'configured' ? 'configured'
+      : configured || legacy.status !== 'unconfigured' ? 'degraded' : 'unconfigured',
+    capabilities: { ...legacy.capabilities, searchProfile: capability, getProfile: capability, getWallets: capability },
+  };
+}
+
 export async function createApiApp(
   dependencies: {
     prisma?: PrismaClient;
@@ -43,7 +58,8 @@ export async function createApiApp(
 ) {
   const database = dependencies.prisma ?? prisma;
   if (
-    (process.env.FOMO_API_KEY ||
+    (process.env.PUMPFOMO_API_KEY ||
+      process.env.FOMO_API_KEY ||
       process.env.X_API_BEARER_TOKEN ||
       process.env.BITQUERY_API_TOKEN ||
       process.env.PUMP_API_KEY ||
@@ -87,6 +103,7 @@ export async function createApiApp(
   app.addHook('onReady', async () => {
     app.log.info(
       {
+        pumpFomo: isPumpFomoConfigured(),
         fomo: Boolean(process.env.FOMO_API_KEY),
         bitquery: Boolean(process.env.BITQUERY_API_TOKEN),
         pumpApi: Boolean(process.env.PUMP_API_KEY),
@@ -241,16 +258,16 @@ export async function createApiApp(
   app.get('/api/v1/status', async () => ({
     service: 'Crypto Trader Intelligence',
     providers: {
-      fomo: providerStatus(isFomoConfigured()),
-      pumpfun: providerStatus(PumpFunProvider.isConfigured()),
+      fomo: providerStatus(isPumpFomoConfigured() || isFomoConfigured()),
+      pumpfun: providerStatus(isPumpFomoConfigured() || PumpFunProvider.isConfigured()),
       x: providerStatus(Boolean(process.env.X_API_BEARER_TOKEN)),
       pumpportal: providerStatus(Boolean(process.env.PUMPPORTAL_API_KEY)),
     },
   }));
   app.get('/api/v1/providers/status', async () => ({
     data: {
-      fomo: FomoProvider.getProviderStatus(),
-      pumpfun: PumpFunProvider.getProviderStatus(),
+      fomo: traderLookupStatus(FomoProvider.getProviderStatus()),
+      pumpfun: traderLookupStatus(PumpFunProvider.getProviderStatus()),
       pumpportal: {
         name: 'pumpportal',
         status: process.env.PUMPPORTAL_API_KEY ? 'configured' : 'unconfigured',

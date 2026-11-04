@@ -155,7 +155,7 @@ export const PumpFunProvider = {
       name: 'pumpfun',
       status: officialApiConfigured
         ? 'configured'
-        : bitqueryConfigured ? 'degraded' : 'unconfigured',
+        : bitqueryConfigured || pumpDevStreamEnabled ? 'degraded' : 'unconfigured',
       capabilities: {
         searchProfile: {
           state: officialApiConfigured ? 'supported' : 'plan-gated',

@@ -52,9 +52,9 @@ async function channelEnabled(
   if (outbox.sourceType === 'combo_event' && outbox.sourceId) {
     const combo = await prisma.comboWatchlist.findFirst({
       where: { id: outbox.sourceId, workspaceId: outbox.workspaceId },
-      select: { emailEnabled: true, telegramEnabled: true },
+      select: { enabled: true, emailEnabled: true, telegramEnabled: true },
     });
-    if (!combo) return false;
+    if (!combo?.enabled) return false;
     return outbox.channel === 'email'
       ? combo.emailEnabled
       : combo.telegramEnabled;

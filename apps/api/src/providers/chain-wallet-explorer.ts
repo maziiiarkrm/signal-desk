@@ -15,6 +15,7 @@ const ROBINHOOD_CHAIN_ID = '0x1237';
 export interface WalletExplorerHolding {
   address: string;
   symbol: string | null;
+  imageUrl?: string | null;
   quantity: string;
   decimals: number;
   usdPrice: number | null;
@@ -25,6 +26,7 @@ export interface WalletExplorerHolding {
 
 export interface WalletExplorerBalance {
   symbol: string;
+  imageUrl?: string | null;
   quantity: string;
   usdPrice: number | null;
   usdValue: number | null;
@@ -103,6 +105,7 @@ function attachQuote(
   asset: Omit<WalletExplorerHolding, 'usdPrice' | 'usdValue' | 'priceSource' | 'priceObservedAt'>,
   quote: {
     symbol: string | null;
+    imageUrl?: string | null;
     priceUsd: number | null;
     source: string | null;
     observedAt: string | null;
@@ -112,6 +115,7 @@ function attachQuote(
   return {
     ...asset,
     symbol: quote?.symbol ?? asset.symbol,
+    imageUrl: quote?.imageUrl ?? asset.imageUrl ?? null,
     usdPrice: priceUsd,
     usdValue: usdValue(asset.quantity, priceUsd),
     priceSource: priceUsd === null ? null : quote?.source ?? null,
@@ -127,12 +131,14 @@ function attachNativeQuote(
         priceUsd: number | null;
         source: string | null;
         observedAt: string | null;
+        imageUrl?: string | null;
       }
     | undefined,
 ): WalletExplorerBalance {
   const priceUsd = quote?.priceUsd ?? null;
   return {
     symbol,
+    imageUrl: quote?.imageUrl ?? null,
     quantity,
     usdPrice: priceUsd,
     usdValue: usdValue(quantity, priceUsd),
@@ -398,6 +404,7 @@ export class ChainWalletExplorer {
       const current = marketQuotes.get(key);
       marketQuotes.set(key, {
         symbol: result.symbol,
+        imageUrl: current?.imageUrl ?? result.imageUrl ?? null,
         priceUsd: current?.priceUsd ?? null,
         source: current?.source ?? null,
         observedAt: current?.observedAt ?? null,
@@ -622,6 +629,7 @@ export class ChainWalletExplorer {
         return {
           address: tokenAddress,
           symbol: metadata.symbol,
+          imageUrl: metadata.imageUrl,
           quantity,
           decimals: metadata.decimals,
           usdPrice: null,
@@ -649,7 +657,7 @@ export class ChainWalletExplorer {
   private async robinhoodTokenMetadata(
     url: string,
     address: string,
-  ): Promise<{ symbol: string | null; decimals: number | null }> {
+  ): Promise<{ symbol: string | null; decimals: number | null; imageUrl?: string | null }> {
     try {
       const result = asRecord(
         await this.rpc(url, 'alchemy_getTokenMetadata', [address]),
@@ -664,6 +672,7 @@ export class ChainWalletExplorer {
       )
         return {
           symbol: typeof result.symbol === 'string' ? result.symbol.trim() || null : null,
+          imageUrl: typeof result.logo === 'string' ? result.logo : null,
           decimals,
         };
     } catch {

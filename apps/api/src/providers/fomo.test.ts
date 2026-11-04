@@ -145,6 +145,25 @@ describe('FOMO provider adapter', () => {
     expect(rows[0]?.pnl24hUsd).toBeUndefined();
   });
 
+  it('maps fomoapi.io search and profile fields, preserving unknown values', async () => {
+    process.env.FOMO_API_KEY = 'test-key';
+    const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+      const profile = { type: 'trader', userId: 'user-a', handle: 'alice', displayName: 'Alice',
+        profilePictureLink: 'https://example.test/alice.png', description: 'Trader bio',
+        followers: null, verified: null, trades: null, volumeUsd: null,
+        wallets: { solana: null }, pnlUsd: 12345 };
+      return String(input).includes('/v2/search?')
+        ? Response.json({ results: [profile, { type: 'token', handle: 'not-a-trader' }] })
+        : Response.json(profile);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const profiles = await FomoProvider.searchProfile('@alice');
+    expect(profiles).toHaveLength(1);
+    expect(profiles[0]).toMatchObject({ providerHandle: 'alice', externalId: 'user-a', bio: 'Trader bio', avatarUrl: 'https://example.test/alice.png', stats: { followers: null, pnl24hUsd: null } });
+    expect(String(fetcher.mock.calls[0]?.[0])).toContain('/v2/search?q=alice&type=traders&limit=20');
+    expect(await FomoProvider.getProfile('alice')).toMatchObject({ displayName: 'Alice', bio: 'Trader bio' });
+  });
+
   it('fails closed when the server-side API key is missing', async () => {
     delete process.env.FOMO_API_KEY;
     await expect(searchFomoTraders('someone')).rejects.toMatchObject({

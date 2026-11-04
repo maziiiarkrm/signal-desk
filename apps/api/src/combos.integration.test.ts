@@ -74,6 +74,7 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       return response.json().data.id as string;
     };
     const personId = await createPerson(`Person ${suffix}`);
+    await db.watchlistPerson.update({ where: { id: personId }, data: { avatarUrl: 'https://example.test/trader.png' } });
     const personWalletAddress = Keypair.generate().publicKey.toBase58();
     const personWalletResponse = await app.inject({
       method: 'POST',
@@ -120,6 +121,7 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
     });
     expect(coinResponse.statusCode).toBe(201);
     const coinId = coinResponse.json().data.id as string;
+    await db.watchedCoin.update({ where: { id: coinId }, data: { metadataImageUrl: 'https://example.test/coin.png' } });
 
     const definition = {
       name: `Combo ${suffix}`,
@@ -140,6 +142,7 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
     expect(created.statusCode).toBe(201);
     const comboId = created.json().data.id as string;
     expect(created.json().data).toMatchObject({
+      enabled: true,
       isActive: false,
       evaluationStatus: 'indeterminate',
       holderThresholdMode: 'any',
@@ -274,6 +277,20 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
     ).toBe(1);
     await ingest(standaloneAddress, firstObservationAt, null, undefined, 'supported', firstCycleId);
     expect(await db.comboEvent.count({ where: { comboId } })).toBe(1);
+    const ruleNotice = await db.deliveryOutbox.findFirst({
+      where: { sourceType: 'combo_event', sourceId: comboId },
+    });
+    expect(ruleNotice?.payload).toMatchObject({ details: {
+      matchedCoins: expect.arrayContaining([expect.objectContaining({
+        coinImageUrl: 'https://example.test/coin.png',
+        holders: expect.arrayContaining([expect.objectContaining({ holderAvatarUrl: 'https://example.test/trader.png' })]),
+      })]),
+    }, rule: {
+      holderMode: 'any', holderCount: 2,
+      coinMode: 'all', coinCount: 1,
+      notificationFrequency: 'limited', notificationLimit: 3,
+      holders: [`Person ${suffix}`, 'Standalone wallet'],
+    } });
     expect(
       await db.comboWatchlist.findUnique({ where: { id: comboId }, select: { notificationCount: true } }),
     ).toEqual({ notificationCount: 1 });
@@ -568,13 +585,15 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       headers: headers(userA),
     });
     expect(protectedCoinDelete.statusCode).toBe(409);
+    expect(protectedCoinDelete.json().error).toMatchObject({ message: expect.stringContaining('already used in a saved alert'), action: { href: `/alerts?coinId=${coinId}` } });
     const protectedPersonDelete = await app.inject({
       method: 'DELETE',
       url: `/api/v1/watchlist/people/${personId}`,
       headers: headers(userA),
-      payload: { walletLabels: { [personWalletId]: 'Detached for deletion' } },
+      payload: {},
     });
     expect(protectedPersonDelete.statusCode).toBe(409);
+    expect(protectedPersonDelete.json().error).toMatchObject({ message: expect.stringContaining('already used in a saved alert'), action: { href: `/alerts?traderId=${personId}` } });
 
     const list = await app.inject({
       method: 'GET',
@@ -623,6 +642,41 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
       evaluationStatus: 'indeterminate',
       evaluationError: 'RULE_UPDATED',
     });
+
+    const foreignDisable = await app.inject({
+      method: 'PATCH', url: `/api/v1/watchlist/combos/${comboId}/enabled`,
+      headers: headers(userB), payload: { enabled: false },
+    });
+    expect(foreignDisable.statusCode).toBe(404);
+    const pendingDelivery = await db.deliveryOutbox.create({ data: {
+      userId: userA.userId,
+      workspaceId: created.json().data.workspaceId,
+      channel: 'email', sourceType: 'combo_event', sourceId: comboId,
+      eventKey: `disable-test-${suffix}`, payload: {},
+    } });
+    const disabledCombo = await app.inject({
+      method: 'PATCH', url: `/api/v1/watchlist/combos/${comboId}/enabled`,
+      headers: headers(userA), payload: { enabled: false },
+    });
+    expect(disabledCombo.statusCode).toBe(200);
+    expect(disabledCombo.json().data).toMatchObject({ enabled: false, isActive: false, notificationCount: 0 });
+    expect(await db.deliveryOutbox.findUnique({ where: { id: pendingDelivery.id } }))
+      .toMatchObject({ status: 'failed', lastErrorCode: 'ALERT_DISABLED' });
+    const previousEvents = await db.comboEvent.count({ where: { comboId } });
+    const disabledObservation = await ingest(personWalletAddress, new Date(Date.now() + 360_000), '5');
+    expect(disabledObservation.statusCode).toBe(200);
+    expect(await db.comboEvent.count({ where: { comboId } })).toBe(previousEvents);
+    expect(await db.comboWatchlist.findUnique({ where: { id: comboId } }))
+      .toMatchObject({ enabled: false, isActive: false, lastEvaluatedAt: null });
+    const reenabledCombo = await app.inject({
+      method: 'PATCH', url: `/api/v1/watchlist/combos/${comboId}/enabled`,
+      headers: headers(userA), payload: { enabled: true },
+    });
+    expect(reenabledCombo.statusCode).toBe(200);
+    expect(reenabledCombo.json().data).toMatchObject({ enabled: true, isActive: false });
+    await ingest(personWalletAddress, new Date(Date.now() + 420_000), '5');
+    expect(await db.comboWatchlist.findUnique({ where: { id: comboId } }))
+      .toMatchObject({ enabled: true, isActive: true });
 
     const deletedCombo = await app.inject({
       method: 'DELETE',

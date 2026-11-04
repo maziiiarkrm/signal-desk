@@ -18,6 +18,28 @@ describe('API integration', () => {
     expect(response.json()).toMatchObject({ status: 'ok', service: 'api' });
   });
 
+  it('requires API_ACCESS_TOKEN when enabling PumpFomo credentials', async () => {
+    vi.stubEnv('API_ACCESS_TOKEN', '');
+    vi.stubEnv('PUMPFOMO_API_KEY', 'private-pumpfomo-key');
+    await expect(createApiApp()).rejects.toThrow('Set API_ACCESS_TOKEN');
+  });
+
+  it('reports both Trader lookups as configured with a shared PumpFomo key without exposing it', async () => {
+    vi.stubEnv('API_ACCESS_TOKEN', 'status-access');
+    vi.stubEnv('PUMPFOMO_API_KEY', 'private-pumpfomo-key');
+    app = await createApiApp();
+    const headers = { authorization: 'Bearer status-access' };
+    const unauthorized = await app.inject({ method: 'GET', url: '/api/v1/fomo/profiles?q=alice' });
+    expect(unauthorized.statusCode).toBe(401);
+    const status = await app.inject({ method: 'GET', url: '/api/v1/status', headers });
+    expect(status.json().providers).toMatchObject({ fomo: 'configured', pumpfun: 'configured' });
+    const details = await app.inject({ method: 'GET', url: '/api/v1/providers/status', headers });
+    for (const platform of ['fomo', 'pumpfun']) {
+      expect(details.json().data[platform].capabilities.searchProfile).toMatchObject({ state: 'supported', note: expect.stringContaining('PumpFomo') });
+    }
+    expect(status.body + details.body).not.toContain('private-pumpfomo-key');
+  });
+
   it('does not allow arbitrary browser origins', async () => {
     app = await createApiApp();
     const response = await app.inject({
@@ -71,6 +93,7 @@ describe('API integration', () => {
     vi.stubEnv('NODE_ENV', 'development');
     vi.stubEnv('API_ACCESS_TOKEN', '');
     vi.stubEnv('FOMO_API_KEY', '');
+    vi.stubEnv('PUMPFOMO_API_KEY', '');
     vi.stubEnv('BITQUERY_API_TOKEN', '');
     vi.stubEnv('HELIUS_API_KEY', '');
     vi.stubEnv('X_API_BEARER_TOKEN', '');

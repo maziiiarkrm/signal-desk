@@ -15,6 +15,7 @@ type TokenGraphNode = {
   type: 'token';
   label: string;
   tokenAddress: string;
+  imageUrl: string | null;
   totalValueUsd: number;
 };
 
@@ -168,6 +169,10 @@ export function registerGraphRoutes(
       addLink(traderId, pos.tokenAddress, pos.tokenSymbol, Number(pos.markValue ?? 0));
     }
 
+    const watchedCoins = tokenMap.size ? await prisma.watchedCoin.findMany({
+      where: { workspaceId: user.workspace.id, address: { in: [...tokenMap.keys()] } },
+      select: { address: true, network: true, metadataImageUrl: true },
+    }) : [];
     // Token nodes (only those referenced by at least one link)
     for (const [addr, { symbol, totalValueUsd }] of tokenMap) {
       nodes.push({
@@ -175,6 +180,7 @@ export function registerGraphRoutes(
         type: 'token',
         label: symbol ?? `${addr.slice(0, 6)}…`,
         tokenAddress: addr,
+        imageUrl: watchedCoins.find((coin) => coin.address === addr && coin.network === (addr.startsWith('0x') ? 'robinhood' : 'solana'))?.metadataImageUrl ?? null,
         totalValueUsd,
       });
     }

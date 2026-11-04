@@ -216,7 +216,18 @@ export function registerAlertRoutes(
     const preferences = await prisma.alertPreference.findMany({
       where: { enabled: true },
     });
+    // A shared PumpDev subscription must not send another workspace's targets
+    // to every user. Launches without a watched wallet/mint remain ingestion only.
+    let pumpDevWorkspaces: Set<string> | null = null;
+    if (platform === 'pumpfun' && alert.type?.startsWith('pumpdev_')) {
+      const [coins, wallets] = await Promise.all([
+        prisma.watchedCoin.findMany({ where: { network: 'solana', normalizedAddress: alert.tokenAddress }, select: { workspaceId: true } }),
+        traderInfo.walletAddress ? prisma.watchlistWallet.findMany({ where: { network: 'solana', normalizedAddress: traderInfo.walletAddress }, select: { workspaceId: true } }) : Promise.resolve([]),
+      ]);
+      pumpDevWorkspaces = new Set([...coins, ...wallets].map((item) => item.workspaceId));
+    }
     const recipients = preferences.filter((preference) => {
+      if (pumpDevWorkspaces && !pumpDevWorkspaces.has(preference.workspaceId)) return false;
       const thresholdPasses =
         preference.minimumUsdValue === null ||
         (alert.usdValue !== undefined &&

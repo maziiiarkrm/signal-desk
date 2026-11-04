@@ -44,10 +44,12 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
 
   it('enforces ownership, wallet/person label rules, legacy confirmation, and unresolved coin persistence', async () => {
     process.env.WORKER_INGEST_TOKEN = `worker-${suffix}`;
+    let metadataImageUrl: string | null = 'https://example.test/coin.png';
     const metadataResolver = {
       resolve: async () => ({
         name: null,
         symbol: null,
+        imageUrl: metadataImageUrl,
         source: null,
         status: 'unresolved' as const,
         fetchedAt: new Date(),
@@ -99,6 +101,7 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
       network: 'solana',
       address: solanaAddress,
       metadataStatus: 'unresolved',
+      metadataImageUrl: 'https://example.test/coin.png',
     });
 
     const personResponse = await app.inject({
@@ -108,6 +111,7 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
       payload: { name: 'Alex' },
     });
     expect(personResponse.statusCode).toBe(201);
+    expect(personResponse.json().data.source).toBe('manual');
     const personId = personResponse.json().data.id as string;
 
     const lookupTraderName = `Lookup trader ${suffix}`;
@@ -231,27 +235,28 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
       headers: headers(userA),
       payload: { personId },
     });
-    const deleteWithoutLabels = await app.inject({
+    const foreignTraderDelete = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/watchlist/people/${personId}`,
+      headers: headers(userB),
+      payload: {},
+    });
+    expect(foreignTraderDelete.statusCode).toBe(404);
+    expect(
+      await db.watchlistWallet.findUnique({ where: { id: walletId } }),
+    ).toMatchObject({ personId });
+
+    const deleteTrader = await app.inject({
       method: 'DELETE',
       url: `/api/v1/watchlist/people/${personId}`,
       headers: headers(userA),
       payload: {},
     });
-    expect(deleteWithoutLabels.statusCode).toBe(400);
+    expect(deleteTrader.statusCode).toBe(204);
     expect(
       await db.watchlistWallet.findUnique({ where: { id: walletId } }),
-    ).toMatchObject({ personId });
-
-    const deleteWithLabels = await app.inject({
-      method: 'DELETE',
-      url: `/api/v1/watchlist/people/${personId}`,
-      headers: headers(userA),
-      payload: { walletLabels: { [walletId]: 'After Alex' } },
-    });
-    expect(deleteWithLabels.statusCode).toBe(204);
-    expect(
-      await db.watchlistWallet.findUnique({ where: { id: walletId } }),
-    ).toMatchObject({ personId: null, label: 'After Alex' });
+    ).toBeNull();
+    expect(await db.watchlistPerson.findUnique({ where: { id: personId } })).toBeNull();
 
     const coinResponse = await app.inject({
       method: 'POST',
@@ -275,6 +280,14 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
       payload: { network: 'robinhood', address: evmAddress },
     });
     expect(duplicateCoin.statusCode).toBe(409);
+    expect(coinResponse.json().data.metadataImageUrl).toBe('https://example.test/coin.png');
+    const unauthorizedRefresh = await app.inject({ method: 'POST', url: `/api/v1/watchlist/coins/${coinResponse.json().data.id}/refresh-metadata`, headers: headers(userB), payload: {} });
+    expect(unauthorizedRefresh.statusCode).toBe(404);
+    metadataImageUrl = null;
+    const refreshWithoutImage = await app.inject({ method: 'POST', url: `/api/v1/watchlist/coins/${coinResponse.json().data.id}/refresh-metadata`, headers: headers(userA), payload: {} });
+    expect(refreshWithoutImage.statusCode).toBe(200);
+    expect(refreshWithoutImage.json().data.metadataImageUrl).toBe('https://example.test/coin.png');
+    metadataImageUrl = 'https://example.test/coin.png';
 
     const solanaCoin = await app.inject({
       method: 'POST',
@@ -410,5 +423,126 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
       wallets: [],
       coins: [],
     });
+    const importedWallet = Keypair.generate().publicKey.toBase58();
+    const importRequest = {
+      name: `FOMO Trader ${suffix}`,
+      avatarUrl: 'https://example.test/trader.png',
+      wallets: [{ network: 'solana', address: importedWallet }, { network: 'robinhood', address: `0x${'b'.repeat(40)}` }],
+    };
+    const imported = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: importRequest });
+    expect(imported.statusCode).toBe(201);
+    expect(imported.json().data.wallets).toHaveLength(2);
+    expect(imported.json().data.workspaceId).toBe(userA.workspaceId);
+    expect(imported.json().data.avatarUrl).toBe('https://example.test/trader.png');
+    expect(imported.json().data.source).toBe('manual');
+    const refreshedAvatar = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: { ...importRequest, avatarUrl: 'https://example.test/new-picture.png' } });
+    expect(refreshedAvatar.statusCode).toBe(201);
+    expect(refreshedAvatar.json().data).toMatchObject({ id: imported.json().data.id, avatarUrl: 'https://example.test/new-picture.png' });
+    const conflicting = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: { ...importRequest, name: `Duplicate ${suffix}` } });
+    expect(conflicting.statusCode).toBe(409);
+    expect(await db.watchlistPerson.findFirst({ where: { userId: userA.userId, name: `Duplicate ${suffix}` } })).toBeNull();
+    const separateWorkspace = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userB), payload: importRequest });
+    expect(separateWorkspace.statusCode).toBe(201);
+    expect(separateWorkspace.json().data.workspaceId).toBe(userB.workspaceId);
+    // Simulate pre-provenance imports without guessing their original source.
+    await db.watchlistPerson.updateMany({ where: { id: { in: [imported.json().data.id, separateWorkspace.json().data.id] } }, data: { source: null } });
+    const importedProfile = {
+      platform: 'fomo', handle: `fomo_${suffix}`, externalId: randomUUID(),
+      displayName: importRequest.name, bio: 'Saved provider bio',
+    };
+    const attachProfile = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: { ...importRequest, profile: importedProfile } });
+    expect(attachProfile.statusCode).toBe(201);
+    expect(attachProfile.json().data).toMatchObject({
+      id: imported.json().data.id, source: 'fomo', providerHandle: importedProfile.handle,
+      providerProfileId: importedProfile.externalId, providerDisplayName: importRequest.name, providerBio: importedProfile.bio,
+    });
+    const customName = `My custom Trader ${suffix}`;
+    const renameImported = await app.inject({ method: 'PATCH', url: `/api/v1/watchlist/people/${imported.json().data.id}`, headers: headers(userA), payload: { name: customName } });
+    expect(renameImported.statusCode).toBe(200);
+    expect(renameImported.json().data).toMatchObject({ name: customName, providerHandle: importedProfile.handle, providerDisplayName: importRequest.name });
+    const refreshRenamed = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: { ...importRequest, profile: importedProfile, avatarUrl: 'https://example.test/refreshed.png' } });
+    expect(refreshRenamed.statusCode).toBe(201);
+    expect(refreshRenamed.json().data).toMatchObject({ id: imported.json().data.id, name: customName, avatarUrl: 'https://example.test/refreshed.png' });
+    const otherPlatform = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: { ...importRequest, name: customName, profile: { ...importedProfile, platform: 'pumpfun' } } });
+    expect(otherPlatform.statusCode).toBe(409);
+    expect(otherPlatform.json().error.message).toContain('wallet is already saved under');
+    expect(otherPlatform.json().error.message).toContain(customName);
+    expect(otherPlatform.json().error.traders).toEqual([{ id: imported.json().data.id, name: customName, source: 'fomo' }]);
+    const reusedHandle = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: { ...importRequest, profile: { ...importedProfile, externalId: randomUUID() } } });
+    expect(reusedHandle.statusCode).toBe(409);
+    const sameProviderNewWallet = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: { ...importRequest, profile: importedProfile, wallets: [{ network: 'solana', address: Keypair.generate().publicKey.toBase58() }] } });
+    expect(sameProviderNewWallet.statusCode).toBe(409);
+    const pumpTrader = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: {
+      name: customName, profile: { ...importedProfile, platform: 'pumpfun' },
+      wallets: [{ network: 'solana', address: Keypair.generate().publicKey.toBase58() }],
+    } });
+    expect(pumpTrader.statusCode).toBe(201);
+    expect(pumpTrader.json().data).toMatchObject({ source: 'pumpfun', providerDisplayName: importedProfile.displayName });
+    expect(pumpTrader.json().data.id).not.toBe(imported.json().data.id);
+    const manualSameName = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people', headers: headers(userA), payload: { name: customName } });
+    expect(manualSameName.statusCode).toBe(201);
+    expect(manualSameName.json().data.source).toBe('manual');
+    const manualDuplicate = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people', headers: headers(userA), payload: { name: customName.toUpperCase() } });
+    expect(manualDuplicate.statusCode).toBe(409);
+    const duplicateSource = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: {
+      name: customName.toUpperCase(), profile: { ...importedProfile, platform: 'pumpfun', handle: `other_${suffix}`, externalId: randomUUID() },
+      wallets: [{ network: 'solana', address: Keypair.generate().publicKey.toBase58() }],
+    } });
+    expect(duplicateSource.statusCode).toBe(409);
+    const secondPump = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: {
+      name: `Another Pump ${suffix}`, profile: { ...importedProfile, platform: 'pumpfun', handle: `second_${suffix}`, externalId: randomUUID() },
+      wallets: [{ network: 'solana', address: Keypair.generate().publicKey.toBase58() }],
+    } });
+    expect(secondPump.statusCode).toBe(201);
+    const renameSameSource = await app.inject({ method: 'PATCH', url: `/api/v1/watchlist/people/${secondPump.json().data.id}`, headers: headers(userA), payload: { name: customName } });
+    expect(renameSameSource.statusCode).toBe(409);
+    const renameOtherSource = await app.inject({ method: 'PATCH', url: `/api/v1/watchlist/people/${secondPump.json().data.id}`, headers: headers(userA), payload: { name: 'Alex' } });
+    expect(renameOtherSource.statusCode).toBe(200);
+    await expect(db.watchlistPerson.create({ data: { userId: userA.userId, workspaceId: userA.workspaceId, name: customName, normalizedName: customName.toLowerCase(), source: null } })).rejects.toMatchObject({ code: 'P2002' });
+    const attachOtherWorkspace = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userB), payload: { ...importRequest, profile: importedProfile } });
+    expect(attachOtherWorkspace.statusCode).toBe(201);
+    expect(attachOtherWorkspace.json().data).toMatchObject({ id: separateWorkspace.json().data.id, workspaceId: userB.workspaceId });
+    const savedCatalog = await app.inject({ method: 'GET', url: '/api/v1/watchlist/catalog', headers: headers(userA) });
+    expect(savedCatalog.json().data.people).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: imported.json().data.id, name: customName, source: 'fomo', providerHandle: importedProfile.handle }),
+      expect.objectContaining({ id: pumpTrader.json().data.id, source: 'pumpfun' }),
+    ]));
+    expect(savedCatalog.json().data.people.filter((person: { name: string }) => person.name === customName).map((person: { source: string }) => person.source).sort()).toEqual(['fomo', 'manual', 'pumpfun']);
+    const originalWallets = imported.json().data.wallets as Array<{ id: string }>;
+    const removedTrader = await app.inject({
+      method: 'DELETE', url: `/api/v1/watchlist/people/${imported.json().data.id}`, headers: headers(userA),
+      payload: {},
+    });
+    expect(removedTrader.statusCode).toBe(204);
+    expect(await db.watchlistWallet.count({ where: { id: { in: originalWallets.map((wallet) => wallet.id) } } })).toBe(0);
+    expect(await db.watchlistWallet.findUnique({ where: { id: monitoringWalletEntry.json().data.id } })).not.toBeNull();
+    expect(await db.watchlistWallet.count({ where: { workspaceId: userB.workspaceId, personId: separateWorkspace.json().data.id } })).toBe(2);
+    const readd = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: importRequest });
+    expect(readd.statusCode).toBe(201);
+    expect(readd.json().data.wallets).toHaveLength(2);
+    expect(readd.json().data.wallets.every((wallet: { id: string }) => !originalWallets.some((original) => original.id === wallet.id))).toBe(true);
+    const looseAddress = Keypair.generate().publicKey.toBase58();
+    const looseWallet = await app.inject({ method: 'POST', url: '/api/v1/watchlist/wallets', headers: headers(userA), payload: { network: 'solana', address: looseAddress, label: 'Existing standalone' } });
+    expect(looseWallet.statusCode).toBe(201);
+    const reuseRequest = { name: `Reuse Trader ${suffix}`, wallets: [{ network: 'solana', address: looseAddress }] };
+    const unconfirmedReuse = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: reuseRequest });
+    expect(unconfirmedReuse.statusCode).toBe(409);
+    expect(unconfirmedReuse.json().error.code).toBe('REUSE_STANDALONE_WALLETS');
+    const confirmedReuse = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: { ...reuseRequest, reuseExistingWallets: true } });
+    expect(confirmedReuse.statusCode).toBe(201);
+    expect(confirmedReuse.json().data.wallets[0]).toMatchObject({ id: looseWallet.json().data.id, label: null });
+    const moveOtherTrader = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people/import', headers: headers(userA), payload: { ...importRequest, name: `Another ${suffix}`, reuseExistingWallets: true } });
+    expect(moveOtherTrader.statusCode).toBe(409);
+    const eventId = `pumpdev-scope-${suffix}`;
+    const streamEvent = {
+      id: eventId, platform: 'pumpfun', type: 'pumpdev_trade', chain: 'solana',
+      trader: { wallet: monitoredWallet }, tokenAddress: Keypair.generate().publicKey.toBase58(), side: 'buy',
+    };
+    const ingestStream = await app.inject({ method: 'POST', url: '/internal/v1/alerts', headers: workerHeaders, payload: streamEvent });
+    expect(ingestStream.statusCode).toBe(202);
+    expect(await db.alert.findMany({ where: { externalId: eventId }, select: { workspaceId: true } })).toEqual([{ workspaceId: userA.workspaceId }]);
+    const duplicateStream = await app.inject({ method: 'POST', url: '/internal/v1/alerts', headers: workerHeaders, payload: streamEvent });
+    expect(duplicateStream.json().data.duplicate).toBe(true);
+    await db.ingestionEvent.deleteMany({ where: { externalId: eventId } });
   });
 });

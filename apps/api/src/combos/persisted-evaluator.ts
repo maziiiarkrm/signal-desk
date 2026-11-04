@@ -59,7 +59,7 @@ export async function evaluateCombosForObservation(
         : []),
     ];
     const combosToLock = await transaction.comboWatchlist.findMany({
-      where: { workspaceId: watchedWallet.workspaceId, OR: ownerFilters },
+      where: { workspaceId: watchedWallet.workspaceId, enabled: true, OR: ownerFilters },
       select: { id: true },
     });
     for (const combo of combosToLock.sort((left, right) =>
@@ -74,6 +74,7 @@ export async function evaluateCombosForObservation(
       ? await transaction.comboWatchlist.findMany({
           where: {
             workspaceId: watchedWallet.workspaceId,
+            enabled: true,
             id: { in: combosToLock.map((combo) => combo.id) },
           },
           include: {
@@ -116,6 +117,7 @@ export async function evaluateCombosForObservation(
                     alias: true,
                     metadataName: true,
                     metadataSymbol: true,
+                    metadataImageUrl: true,
                   },
                 },
               },
@@ -146,7 +148,7 @@ export async function evaluateCombosForObservation(
       }));
       const holderByWallet = new Map<
         string,
-        { id: string; kind: 'person' | 'wallet'; name: string }
+        { id: string; kind: 'person' | 'wallet'; name: string; avatarUrl: string | null }
       >();
       for (const holder of combo.people)
         for (const wallet of holder.person.wallets)
@@ -154,12 +156,14 @@ export async function evaluateCombosForObservation(
             id: holder.person.id,
             kind: 'person',
             name: holder.person.name,
+            avatarUrl: holder.person.avatarUrl,
           });
       for (const holder of combo.wallets)
         holderByWallet.set(holder.wallet.id, {
           id: holder.wallet.id,
           kind: 'wallet',
           name: holder.wallet.label || 'Standalone wallet',
+          avatarUrl: null,
         });
       const comboCoinByAddress = new Map(
         combo.coins.map(({ coin }) => [
@@ -362,6 +366,7 @@ export async function evaluateCombosForObservation(
               holderId: holder.id,
               holderKind: holder.kind,
               holderName: holder.name,
+              holderAvatarUrl: holder.avatarUrl,
               walletAddress: wallet.address,
               quantity: snapshot.quantity.toString(),
             },
@@ -372,6 +377,7 @@ export async function evaluateCombosForObservation(
             coinId: coin.id,
             coinName: coin.alias || coin.metadataName || null,
             coinSymbol: coin.metadataSymbol,
+            coinImageUrl: coin.metadataImageUrl,
             network: coin.network,
             tokenAddress: coin.normalizedAddress,
             qualifies: match.qualifies,
@@ -437,6 +443,8 @@ export async function evaluateCombosForObservation(
               holderId: trade.holderId,
               holderKind: trade.holderKind,
               coinId: trade.coinId,
+              holderName: [...holderByWallet.values()].find((holder) => holder.id === trade.holderId)?.name ?? null,
+              holderAvatarUrl: [...holderByWallet.values()].find((holder) => holder.id === trade.holderId)?.avatarUrl ?? null,
               network: trade.network,
               side: trade.side,
               tradedAt: trade.tradedAt,
@@ -505,6 +513,8 @@ export async function evaluateCombosForObservation(
             payload: toJson({
               holderId: trade.holderId,
               holderKind: trade.holderKind,
+              holderName: [...holderByWallet.values()].find((holder) => holder.id === trade.holderId)?.name ?? null,
+              holderAvatarUrl: [...holderByWallet.values()].find((holder) => holder.id === trade.holderId)?.avatarUrl ?? null,
               coinId: trade.coinId,
               network: trade.network,
               side: trade.side,
@@ -530,6 +540,22 @@ export async function evaluateCombosForObservation(
             template: 'combo_event',
             comboId: combo.id,
             comboName: combo.name,
+            rule: {
+              holderMode: combo.holderThresholdMode,
+              holderK: combo.holderThresholdK,
+              holderCount: holders.length,
+              holders: [
+                ...combo.people.map(({ person }) => person.name),
+                ...combo.wallets.map(({ wallet }) => wallet.label || wallet.address),
+              ],
+              coinMode: combo.coinThresholdMode,
+              coinK: combo.coinThresholdK,
+              coinCount: combo.coins.length,
+              coins: combo.coins.map(({ coin }) => coin.alias || coin.metadataName || coin.metadataSymbol || coin.normalizedAddress),
+              coinDetails: combo.coins.map(({ coin }) => ({ name: coin.alias || coin.metadataName || coin.metadataSymbol || coin.normalizedAddress, imageUrl: coin.metadataImageUrl })),
+              notificationFrequency: combo.notificationFrequency,
+              notificationLimit: combo.notificationLimit,
+            },
             eventType: event.type,
             occurredAt: event.occurredAt
               ? new Date(event.occurredAt).toISOString()

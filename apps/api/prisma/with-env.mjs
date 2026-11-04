@@ -32,6 +32,7 @@ if (isDatabaseTest) {
   // Database integration tests inject requests directly and do not use the web proxy token.
   process.env.API_ACCESS_TOKEN = '';
   for (const name of [
+    'PUMPFOMO_API_KEY',
     'FOMO_API_KEY',
     'X_API_BEARER_TOKEN',
     'BITQUERY_API_TOKEN',

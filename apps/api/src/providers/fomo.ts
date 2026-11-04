@@ -277,12 +277,8 @@ export const FomoProvider = {
   },
 
   async searchProfile(query: string): Promise<NormalizedProfile[]> {
-    return withRetry(async () => {
-      const rows = await searchFomoTraders(query);
-      return rows.map((r) =>
-        normalizeFomoProfile(r as Parameters<typeof normalizeFomoProfile>[0]),
-      );
-    });
+    const rows = await searchFomoTraders(query);
+    return rows.map(normalizeFomoProfile);
   },
 
   async searchProfiles(query: string) {
@@ -291,10 +287,8 @@ export const FomoProvider = {
 
   async getProfile(handle: string): Promise<NormalizedProfile | null> {
     try {
-      return await withRetry(async () => {
-        const raw = await getFomoTrader(handle);
-        return normalizeFomoProfile(raw);
-      });
+      const raw = await getFomoTrader(handle);
+      return normalizeFomoProfile(raw);
     } catch (error) {
       if (error instanceof ProviderError && error.statusCode === 404)
         return null;

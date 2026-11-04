@@ -304,6 +304,13 @@ model WatchlistPerson {
   userId              String                     @db.Uuid
   workspaceId         String                     @db.Uuid
   name                String                     @db.VarChar(64)
+  avatarUrl           String?                    @db.VarChar(2048)
+  source              String?                    @db.VarChar(16)
+  providerHandle      String?                    @db.VarChar(128)
+  normalizedProviderHandle String?               @db.VarChar(128)
+  providerProfileId   String?                    @db.VarChar(191)
+  providerDisplayName String?                    @db.VarChar(191)
+  providerBio         String?
   normalizedName      String                     @db.VarChar(64)
   createdAt           DateTime                   @default(now())
   updatedAt           DateTime                   @updatedAt
@@ -314,7 +321,9 @@ model WatchlistPerson {
   deliveryPreferences PersonDeliveryPreference[]
 
   @@unique([id, userId])
-  @@unique([userId, normalizedName])
+  @@unique([workspaceId, source, normalizedName])
+  @@unique([workspaceId, source, providerProfileId])
+  @@unique([workspaceId, source, normalizedProviderHandle])
   @@index([userId, createdAt])
 }
 
@@ -351,6 +360,7 @@ model WatchedCoin {
   alias             String?             @db.VarChar(64)
   metadataName      String?             @db.VarChar(191)
   metadataSymbol    String?             @db.VarChar(64)
+  metadataImageUrl  String?             @db.VarChar(2048)
   metadataSource    String?             @db.VarChar(64)
   metadataStatus    TokenMetadataStatus @default(unresolved)
   metadataFetchedAt DateTime?
@@ -401,6 +411,7 @@ model ComboWatchlist {
   notificationFrequency  ComboNotificationFrequency @default(once)
   notificationLimit      Int?
   notificationCount      Int                        @default(0)
+  enabled                Boolean                    @default(true)
   isActive               Boolean                    @default(false)
   everActivated          Boolean                    @default(false)
   evaluationStatus       ComboEvaluationStatus      @default(indeterminate)

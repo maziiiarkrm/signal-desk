@@ -12,6 +12,28 @@ import {
 const displayNameSchema = z.string().trim().min(1).max(64);
 const addressSchema = z.string().trim().min(1).max(128);
 const personIdSchema = z.string().uuid();
+const avatarUrlSchema = z.string().url().max(2048).refine((value) => {
+  const url = new URL(value);
+  return url.protocol === 'https:' || url.protocol === 'http:';
+}, 'Profile pictures must use HTTP or HTTPS.').nullable().optional();
+const importedProfileSchema = z.object({
+  platform: z.enum(['fomo', 'pumpfun']),
+  handle: z.string().trim().min(1).max(128).transform((value) => value.replace(/^@/, '')).refine((value) => value.length > 0),
+  externalId: z.string().trim().min(1).max(191).nullable().optional(),
+  displayName: z.string().max(191).nullable().optional(),
+  bio: z.string().max(10_000).nullable().optional(),
+}).strict();
+
+function profileFields(profile: z.infer<typeof importedProfileSchema>) {
+  return {
+    source: profile.platform,
+    providerHandle: profile.handle,
+    normalizedProviderHandle: profile.handle.toLowerCase(),
+    providerProfileId: profile.externalId ?? null,
+    providerDisplayName: profile.displayName ?? null,
+    providerBio: profile.bio ?? null,
+  };
+}
 
 function sendNotFound(reply: FastifyReply, requestId: string) {
   return reply.status(404).send({
@@ -29,10 +51,30 @@ function sendConflict(reply: FastifyReply, requestId: string, message: string) {
   });
 }
 
+function sendAlertUsageConflict(reply: FastifyReply, requestId: string, kind: 'coin' | 'trader', resourceId: string) {
+  return reply.status(409).send({ error: {
+    code: kind === 'coin' ? 'COMBO_COIN_IN_USE' : 'COMBO_HOLDER_IN_USE',
+    message: `This ${kind === 'coin' ? 'coin' : 'Trader'} is already used in a saved alert. Remove it from the alert before deleting it.`,
+    requestId,
+    action: { label: `View alerts using this ${kind === 'coin' ? 'coin' : 'Trader'}`, href: `/alerts?${kind === 'coin' ? 'coinId' : 'traderId'}=${encodeURIComponent(resourceId)}` },
+  } });
+}
+
+function sendAssignedTraderConflict(reply: FastifyReply, requestId: string, owners: Array<{ id: string; name: string; source: string | null }>) {
+  const labels = owners.map((owner) => `“${owner.name}” (${owner.source === 'fomo' ? 'FOMO' : owner.source === 'pumpfun' ? 'Pump.fun' : 'manually saved'})`);
+  return reply.status(409).send({ error: {
+    code: 'WALLET_ASSIGNED_TO_TRADER',
+    message: `This profile can’t be added because a wallet is already saved under ${labels.join(', ') || 'another Trader'}. Each wallet can belong to only one Trader.`,
+    requestId,
+    traders: owners,
+  } });
+}
+
 function metadataFields(metadata: TokenMetadataResult) {
   return {
     metadataName: metadata.name,
     metadataSymbol: metadata.symbol,
+    metadataImageUrl: metadata.imageUrl ?? null,
     metadataSource: metadata.source,
     metadataStatus: metadata.status,
     metadataFetchedAt: metadata.fetchedAt,
@@ -43,6 +85,7 @@ function metadataRefreshFields(metadata: TokenMetadataResult) {
   return {
     ...(metadata.name ? { metadataName: metadata.name } : {}),
     ...(metadata.symbol ? { metadataSymbol: metadata.symbol } : {}),
+    ...(metadata.imageUrl ? { metadataImageUrl: metadata.imageUrl } : {}),
     ...(metadata.source ? { metadataSource: metadata.source } : {}),
     metadataStatus: metadata.status,
     metadataFetchedAt: metadata.fetchedAt,
@@ -158,16 +201,17 @@ export function registerWatchlistCatalogRoutes(
     try {
       const trader = await prisma.$transaction(async (transaction) => {
         let person = input.wallet
-          ? await transaction.watchlistPerson.findUnique({
+          ? await transaction.watchlistPerson.findFirst({
               where: {
-                userId_normalizedName: { userId: user.id, normalizedName },
                 workspaceId: user.workspace.id,
+                normalizedName,
+                OR: [{ source: 'manual' }, { source: null }],
               },
             })
           : null;
         if (!person)
           person = await transaction.watchlistPerson.create({
-            data: { userId: user.id, workspaceId: user.workspace.id, name, normalizedName },
+            data: { userId: user.id, workspaceId: user.workspace.id, name, normalizedName, source: 'manual' },
           });
         if (!input.wallet || !normalizedAddress || !walletAddress) return person;
 
@@ -196,8 +240,153 @@ export function registerWatchlistCatalogRoutes(
           request.id,
           input.wallet
             ? 'That wallet is already in your watchlist.'
-            : 'A trader with that name already exists.',
+            : 'A manually saved Trader with that name already exists.',
         );
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/watchlist/people/import', async (request, reply) => {
+    const user = await requireUser(request, reply, prisma, true);
+    if (!user) return;
+    const input = z.object({
+      name: displayNameSchema,
+      avatarUrl: avatarUrlSchema,
+      profile: importedProfileSchema.optional(),
+      reuseExistingWallets: z.boolean().default(false),
+      wallets: z.array(z.object({ network: watchlistNetworkSchema, address: addressSchema }).strict()).min(1).max(2),
+    }).strict().parse(request.body);
+    const wallets = input.wallets.map((wallet) => ({
+      ...wallet, normalizedAddress: normalizeWatchlistAddress(wallet.network, wallet.address),
+    }));
+    if (new Set(wallets.map((wallet) => `${wallet.network}:${wallet.normalizedAddress}`)).size !== wallets.length)
+      return sendConflict(reply, request.id, 'The selected wallets contain duplicates.');
+    try {
+      const person = await prisma.$transaction(async (transaction) => {
+        const profileMatches = input.profile ? await transaction.watchlistPerson.findMany({
+          where: {
+            workspaceId: user.workspace.id, source: input.profile.platform,
+            OR: [
+              { normalizedProviderHandle: input.profile.handle.toLowerCase() },
+              ...(input.profile.externalId ? [{ providerProfileId: input.profile.externalId }] : []),
+            ],
+          },
+          include: { wallets: true },
+        }) : [];
+        if (profileMatches.length > 1) return { kind: 'profile-conflict' as const };
+        let existing = profileMatches[0] ?? await transaction.watchlistPerson.findFirst({
+          where: {
+            workspaceId: user.workspace.id, normalizedName: input.name.toLowerCase(),
+            ...(input.profile ? { source: input.profile.platform } : { OR: [{ source: 'manual' }, { source: null }] }),
+          },
+          include: { wallets: true },
+        });
+        if (!existing && input.profile) {
+          // Explicitly refreshing an older unclassified import is safe only
+          // with both the same saved name and the exact same wallet set.
+          const legacy = await transaction.watchlistPerson.findFirst({
+            where: { workspaceId: user.workspace.id, normalizedName: input.name.toLowerCase(), source: null },
+            include: { wallets: true },
+          });
+          if (legacy && legacy.wallets.length === wallets.length && wallets.every((wallet) =>
+            legacy.wallets.some((saved) => saved.network === wallet.network && saved.normalizedAddress === wallet.normalizedAddress),
+          )) existing = legacy;
+        }
+        if (existing) {
+          await transaction.$queryRaw`SELECT "id" FROM "WatchlistPerson" WHERE "id" = ${existing.id}::uuid FOR UPDATE`;
+          existing = await transaction.watchlistPerson.findUnique({ where: { id: existing.id, workspaceId: user.workspace.id }, include: { wallets: true } });
+        }
+        let profileConflict = false;
+        if (existing && input.profile && existing.source && existing.source !== 'manual') {
+          const sameIdentity = existing.source === input.profile.platform && (
+            existing.providerProfileId && input.profile.externalId
+              ? existing.providerProfileId === input.profile.externalId
+              : existing.normalizedProviderHandle === input.profile.handle.toLowerCase()
+          );
+          profileConflict = !sameIdentity;
+        }
+        const savedWallets = await transaction.watchlistWallet.findMany({
+          where: { workspaceId: user.workspace.id, OR: wallets.map((wallet) => ({ network: wallet.network, normalizedAddress: wallet.normalizedAddress })) },
+        });
+        for (const wallet of [...savedWallets].sort((a, b) => a.id.localeCompare(b.id)))
+          await transaction.$queryRaw`SELECT "id" FROM "WatchlistWallet" WHERE "id" = ${wallet.id}::uuid FOR UPDATE`;
+        const currentWallets = savedWallets.length ? await transaction.watchlistWallet.findMany({
+          where: { workspaceId: user.workspace.id, id: { in: savedWallets.map((wallet) => wallet.id) } },
+        }) : [];
+        const conflictingPersonIds = [...new Set(currentWallets.flatMap((wallet) =>
+          wallet.personId && (profileConflict || wallet.personId !== existing?.id) ? [wallet.personId] : [],
+        ))];
+        if (conflictingPersonIds.length) {
+          const owners = await transaction.watchlistPerson.findMany({
+            where: { workspaceId: user.workspace.id, id: { in: conflictingPersonIds } },
+            select: { id: true, name: true, source: true },
+          });
+          return { kind: 'assigned' as const, owners };
+        }
+        if (profileConflict) return { kind: 'profile-conflict' as const };
+        if (existing && existing.wallets.length === wallets.length && wallets.every((wallet) =>
+          currentWallets.some((saved) => saved.personId === existing.id && saved.network === wallet.network && saved.normalizedAddress === wallet.normalizedAddress),
+        )) {
+          const person = await transaction.watchlistPerson.update({
+            where: { id: existing.id },
+            data: {
+              ...(input.avatarUrl ? { avatarUrl: input.avatarUrl } : {}),
+              ...(input.profile ? {
+                ...profileFields(input.profile),
+                // A search-only response may omit the stable id; do not erase it.
+                providerProfileId: input.profile.externalId ?? existing.providerProfileId,
+              } : {}),
+            },
+            include: { wallets: true },
+          });
+          return { kind: 'saved' as const, person };
+        }
+        if (existing) return { kind: 'name-conflict' as const };
+        if (currentWallets.length) {
+          const inUse = await transaction.comboWalletMember.findFirst({
+            where: { workspaceId: user.workspace.id, walletId: { in: currentWallets.map((wallet) => wallet.id) } },
+          });
+          if (inUse) return { kind: 'in-use' as const };
+          if (!input.reuseExistingWallets) return { kind: 'confirm-reuse' as const };
+        }
+        const created = await transaction.watchlistPerson.create({
+          data: {
+            name: input.name, avatarUrl: input.avatarUrl ?? null, normalizedName: input.name.toLowerCase(), userId: user.id, workspaceId: user.workspace.id,
+            source: 'manual',
+            ...(input.profile ? profileFields(input.profile) : {}),
+          },
+        });
+        if (currentWallets.length)
+          await transaction.watchlistWallet.updateMany({
+            where: { workspaceId: user.workspace.id, personId: null, id: { in: currentWallets.map((wallet) => wallet.id) } },
+            data: { personId: created.id, label: null },
+          });
+        const newWallets = wallets.filter((wallet) => !currentWallets.some((saved) => saved.network === wallet.network && saved.normalizedAddress === wallet.normalizedAddress));
+        if (newWallets.length)
+        await transaction.watchlistWallet.createMany({
+          data: newWallets.map((wallet) => ({ ...wallet, personId: created.id, userId: user.id, workspaceId: user.workspace.id, label: null })),
+        });
+        return { kind: 'saved' as const, person: await transaction.watchlistPerson.findUnique({ where: { id: created.id }, include: { wallets: true } }) };
+      });
+      if (person.kind === 'confirm-reuse') return reply.status(409).send({ error: {
+        code: 'REUSE_STANDALONE_WALLETS',
+        message: 'These wallets are already saved as standalone items. Reuse them to recreate this Trader without duplicates.',
+      } });
+      if (person.kind === 'assigned') return sendAssignedTraderConflict(reply, request.id, person.owners);
+      if (person.kind === 'profile-conflict') return sendConflict(reply, request.id, 'This name or handle belongs to a different saved profile from the same source. Profiles were not merged. Use a distinct Trader name or review the saved Trader first.');
+      if (person.kind === 'name-conflict') return sendConflict(reply, request.id, 'A Trader with this name and source has different wallets. Review it in Watchlist first.');
+      if (person.kind === 'in-use') return sendConflict(reply, request.id, 'A standalone wallet is used by a saved alert. Remove that wallet from the alert before grouping it under this Trader.');
+      return reply.status(201).send({ data: person.person });
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        const conflicts = await prisma.watchlistWallet.findMany({
+          where: { workspaceId: user.workspace.id, personId: { not: null }, OR: wallets.map((wallet) => ({ network: wallet.network, normalizedAddress: wallet.normalizedAddress })) },
+          include: { person: { select: { id: true, name: true, source: true } } },
+        });
+        const owners = [...new Map(conflicts.flatMap((wallet) => wallet.person ? [[wallet.person.id, wallet.person] as const] : [])).values()];
+        if (owners.length) return sendAssignedTraderConflict(reply, request.id, owners);
+        return sendConflict(reply, request.id, 'A Trader with this name and source or provider identity is already saved. No changes were made; manage existing items in Watchlist.');
+      }
       throw error;
     }
   });
@@ -226,7 +415,7 @@ export function registerWatchlistCatalogRoutes(
           return sendConflict(
             reply,
             request.id,
-            'A person with that name already exists.',
+            'A Trader with that name and source already exists.',
           );
         throw error;
       }
@@ -239,24 +428,11 @@ export function registerWatchlistCatalogRoutes(
       const user = await requireUser(request, reply, prisma, true);
       if (!user) return;
       const personId = personIdSchema.parse(request.params.personId);
-      const input = z
-        .object({
-          walletLabels: z.record(z.string(), displayNameSchema).default({}),
-        })
-        .parse(request.body ?? {});
-
       const comboMembership = await prisma.comboPersonMember.findFirst({
         where: { workspaceId: user.workspace.id, personId },
         select: { comboId: true },
       });
-      if (comboMembership)
-        return reply.status(409).send({
-          error: {
-            code: 'COMBO_HOLDER_IN_USE',
-            message: 'Remove this person from combos before deleting it.',
-            requestId: request.id,
-          },
-        });
+      if (comboMembership) return sendAlertUsageConflict(reply, request.id, 'trader', personId);
 
       try {
         const deleted = await prisma.$transaction(
@@ -285,23 +461,17 @@ export function registerWatchlistCatalogRoutes(
                 select: { comboId: true },
               });
             if (selectedInCombo) throw new Error('PERSON_IN_COMBO');
-            const walletIds = person.wallets.map((wallet) => wallet.id);
-            const suppliedIds = Object.keys(input.walletLabels);
-            if (
-              walletIds.length !== suppliedIds.length ||
-              walletIds.some((walletId) => !(walletId in input.walletLabels))
-            )
-              throw new Error('PERSON_WALLET_LABELS_REQUIRED');
-
-            for (const wallet of person.wallets) {
-              await transaction.watchlistWallet.update({
-                where: { id: wallet.id },
-                data: {
-                  personId: null,
-                  label: input.walletLabels[wallet.id]!.trim(),
-                },
-              });
-            }
+            const currentWallets = await transaction.watchlistWallet.findMany({
+              where: { workspaceId: user.workspace.id, personId }, select: { id: true },
+            });
+            const walletInAlert = currentWallets.length ? await transaction.comboWalletMember.findFirst({
+              where: { workspaceId: user.workspace.id, walletId: { in: currentWallets.map((wallet) => wallet.id) } },
+              select: { comboId: true },
+            }) : null;
+            if (walletInAlert) throw new Error('PERSON_IN_COMBO');
+            await transaction.watchlistWallet.deleteMany({
+              where: { workspaceId: user.workspace.id, personId },
+            });
             await transaction.watchlistPerson.delete({
               where: { id: personId },
             });
@@ -312,25 +482,7 @@ export function registerWatchlistCatalogRoutes(
         return reply.status(204).send();
       } catch (error) {
         if (error instanceof Error && error.message === 'PERSON_IN_COMBO')
-          return reply.status(409).send({
-            error: {
-              code: 'COMBO_HOLDER_IN_USE',
-              message: 'Remove this person from combos before deleting it.',
-              requestId: request.id,
-            },
-          });
-        if (
-          error instanceof Error &&
-          error.message === 'PERSON_WALLET_LABELS_REQUIRED'
-        )
-          return reply.status(400).send({
-            error: {
-              code: 'WALLET_LABELS_REQUIRED',
-              message:
-                'Provide a new label for every wallet attached to this person.',
-              requestId: request.id,
-            },
-          });
+          return sendAlertUsageConflict(reply, request.id, 'trader', personId);
         throw error;
       }
     },
@@ -633,6 +785,7 @@ export function registerWatchlistCatalogRoutes(
       const metadata = await metadataResolver.resolve(
         watchlistNetworkSchema.parse(coin.network),
         coin.normalizedAddress,
+        { refresh: true },
       );
       return {
         data: await prisma.watchedCoin.update({
@@ -667,14 +820,7 @@ export function registerWatchlistCatalogRoutes(
         { isolationLevel: 'Serializable' },
       );
       if (deleted === 'not-found') return sendNotFound(reply, request.id);
-      if (deleted === 'in-use')
-        return reply.status(409).send({
-          error: {
-            code: 'COMBO_COIN_IN_USE',
-            message: 'Remove this coin from combos before deleting it.',
-            requestId: request.id,
-          },
-        });
+      if (deleted === 'in-use') return sendAlertUsageConflict(reply, request.id, 'coin', coinId);
       return reply.status(204).send();
     },
   );

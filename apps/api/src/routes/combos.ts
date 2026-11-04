@@ -264,7 +264,7 @@ export function registerComboRoutes(
     const combos = await prisma.comboWatchlist.findMany({
       where: { workspaceId: user.workspace.id },
       include: {
-        people: { include: { person: { select: { id: true, name: true } } } },
+        people: { include: { person: { select: { id: true, name: true, avatarUrl: true } } } },
         wallets: {
           include: {
             wallet: {
@@ -290,6 +290,7 @@ export function registerComboRoutes(
                 alias: true,
                 metadataName: true,
                 metadataSymbol: true,
+                metadataImageUrl: true,
               },
             },
           },
@@ -302,6 +303,7 @@ export function registerComboRoutes(
     const staleComboIds = combos
       .filter(
         (combo) =>
+          combo.enabled &&
           combo.lastFreshObservationAt !== null &&
           now.getTime() - combo.lastFreshObservationAt.getTime() > 15 * 60_000,
       )
@@ -317,6 +319,7 @@ export function registerComboRoutes(
     return {
       data: combos.map((combo) => {
         const isStale =
+          combo.enabled &&
           combo.lastFreshObservationAt !== null &&
           now.getTime() - combo.lastFreshObservationAt.getTime() > 15 * 60_000;
         return {
@@ -472,6 +475,55 @@ export function registerComboRoutes(
           );
         throw error;
       }
+    },
+  );
+
+  app.patch<{ Params: { comboId: string } }>(
+    '/api/v1/watchlist/combos/:comboId/enabled',
+    async (request, reply) => {
+      const user = await requireUser(request, reply, prisma, true);
+      if (!user) return;
+      const comboId = idSchema.parse(request.params.comboId);
+      const input = z.object({ enabled: z.boolean() }).strict().parse(request.body);
+      const combo = await prisma.$transaction(async (transaction) => {
+        await transaction.$queryRaw`
+          SELECT "id" FROM "ComboWatchlist"
+          WHERE "id" = ${comboId}::uuid AND "workspaceId" = ${user.workspace.id}::uuid
+          FOR UPDATE
+        `;
+        const existing = await transaction.comboWatchlist.findFirst({
+          where: { id: comboId, workspaceId: user.workspace.id },
+        });
+        if (!existing) return null;
+        if (existing.enabled === input.enabled) return existing;
+        const updated = await transaction.comboWatchlist.update({
+          where: { id: comboId },
+          data: {
+            enabled: input.enabled,
+            isActive: false,
+            notificationCount: 0,
+            matchedCoinCount: 0,
+            matchCounts: Prisma.DbNull,
+            lastEvaluatedAt: null,
+            lastFreshObservationAt: null,
+            evaluationStatus: 'indeterminate',
+            evaluationError: input.enabled ? 'AWAITING_EVALUATION' : 'ALERT_DISABLED',
+          },
+        });
+        if (!input.enabled)
+          await transaction.deliveryOutbox.updateMany({
+            where: {
+              workspaceId: user.workspace.id,
+              sourceType: 'combo_event',
+              sourceId: comboId,
+              status: { in: ['pending', 'blocked'] },
+            },
+            data: { status: 'failed', lastErrorCode: 'ALERT_DISABLED', leaseExpiresAt: null },
+          });
+        return updated;
+      });
+      if (!combo) return sendNotFound(reply, request.id);
+      return { data: combo };
     },
   );
 

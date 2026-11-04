@@ -13,7 +13,7 @@ interface TrackedWallet {
   normalizedAddress: string;
   label: string | null;
   personId: string | null;
-  person: { name: string } | null;
+  person: { name: string; avatarUrl?: string | null } | null;
 }
 
 interface TrackedCoin {
@@ -26,6 +26,7 @@ interface TrackedCoin {
   alias: string | null;
   metadataName: string | null;
   metadataSymbol: string | null;
+  metadataImageUrl?: string | null;
 }
 
 export interface HolderObservedTrade {
@@ -83,10 +84,12 @@ export async function recordHolderActivity(
         holderId,
         holderKind,
         holderLabel,
+        holderAvatarUrl: wallet.person?.avatarUrl ?? null,
         walletAddress: wallet.normalizedAddress,
         coinId: coin.id,
         coinAddress: coin.normalizedAddress,
         coinName: coin.alias ?? coin.metadataName ?? coin.metadataSymbol,
+        coinImageUrl: coin.metadataImageUrl ?? null,
         network: trade.network,
         side: trade.side,
         amount: trade.amount,

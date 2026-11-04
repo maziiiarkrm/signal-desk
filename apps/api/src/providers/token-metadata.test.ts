@@ -33,6 +33,31 @@ afterEach(() => {
 });
 
 describe('TokenMetadataResolver', () => {
+  it('reads PumpFomo names/logos, deduplicates concurrent lookup/save requests, and caches metadata', async () => {
+    vi.stubEnv('PUMPFOMO_API_KEY', 'pumpfomo-test-key');
+    const mint = '11111111111111111111111111111111';
+    const fetcher = vi.fn(async () => Response.json({ data: { mint, name: 'Pump', symbol: 'PUMP', image_uri: 'https://example.test/pump.png' } }));
+    const resolver = new TokenMetadataResolver(fetcher);
+    const [first, second] = await Promise.all([resolver.resolve('solana', mint), resolver.resolve('solana', mint)]);
+    expect(first).toMatchObject({ name: 'Pump', symbol: 'PUMP', imageUrl: 'https://example.test/pump.png', source: 'pumpfomo.com', status: 'resolved' });
+    expect(second).toEqual(first);
+    await resolver.resolve('solana', mint);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await resolver.resolve('solana', mint, { refresh: true });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('falls back to RPC names when optional PumpFomo logo enrichment fails', async () => {
+    vi.stubEnv('PUMPFOMO_API_KEY', 'pumpfomo-test-key');
+    vi.stubEnv('SOLANA_RPC_URL', 'https://rpc.example.test/solana');
+    const mint = '11111111111111111111111111111111';
+    const accountData = Buffer.concat([Buffer.from([4]), Buffer.alloc(64), borshString('RPC coin'), borshString('RPC'), borshString('https://unused.example.test/metadata')]);
+    const fetcher = vi.fn(async (input: URL | RequestInfo) => String(input).includes('pumpfomo.com')
+      ? Response.json({ error: { code: 'scope_missing' } }, { status: 403 })
+      : jsonResponse({ value: { owner: metadataProgram.toBase58(), data: [accountData.toString('base64'), 'base64'] } }));
+    expect(await new TokenMetadataResolver(fetcher).resolve('solana', mint)).toMatchObject({ name: 'RPC coin', symbol: 'RPC', imageUrl: null, status: 'resolved' });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
   it('resolves Robinhood ERC-20 metadata only after verifying chain ID', async () => {
     vi.stubEnv('ROBINHOOD_RPC_URL', 'https://rpc.example.test/rh');
     const requests: Array<{ url: string; method: string; params: unknown[] }> =
