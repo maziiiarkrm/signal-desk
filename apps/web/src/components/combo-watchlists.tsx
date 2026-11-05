@@ -6,6 +6,7 @@ import { ArrowRight, BellRing, Check, ChevronDown, Coins, Filter, Pencil, Plus, 
 import { RobinhoodChainLogo, SolLogo } from './network-logos';
 import { TraderAvatar } from './trader-avatar';
 import { CoinLabel, CoinIcon } from './coin-icon';
+import { UiDropdown } from './ui-dropdown';
 
 type Network = 'solana' | 'robinhood';
 type ThresholdMode = 'any' | 'all' | 'k_of_n';
@@ -609,31 +610,45 @@ export function ComboWatchlists({ initialFilters, onFiltersChange }: {
       {!loading && (combos.length > 0 || filterCoinId || filterTraderId) && <div className="saved-alert-filters" role="group" aria-label="Filter saved alerts">
         <label>
           <span>Coin included in alert</span>
-          <div className="saved-alert-filter-input">
-            {selectedFilterCoin
+          <UiDropdown
+            className="saved-alert-filter-dropdown"
+            ariaLabel="Filter alerts by coin"
+            leading={selectedFilterCoin
               ? <CoinIcon name={displayCoinLabel(selectedFilterCoin)} imageUrl={selectedFilterCoin.metadataImageUrl} size={24} />
-              : <Coins className="saved-alert-filter-leading-icon" size={17} aria-hidden="true" />}
-            <select aria-label="Filter alerts by coin" value={filterCoinId} disabled={loading} onChange={(event) => updateFilters(event.target.value, filterTraderId)}>
-              <option value="">All coins</option>
-              {filterCoinId && !selectedFilterCoin && <option value={filterCoinId}>Selected coin (not in Watchlist)</option>}
-              {catalog.coins.map((coin) => <option key={coin.id} value={coin.id}>{displayCoinLabel(coin)} · {networkName(coin.network)} · {coin.address.slice(-6)}</option>)}
-            </select>
-            <ChevronDown className="saved-alert-filter-chevron" size={17} aria-hidden="true" />
-          </div>
+              : <Coins className="saved-alert-filter-leading-icon" size={17} />}
+            value={filterCoinId}
+            disabled={loading}
+            onChange={(value) => updateFilters(value, filterTraderId)}
+            options={[
+              { value: '', label: 'All coins' },
+              ...(filterCoinId && !selectedFilterCoin ? [{ value: filterCoinId, label: 'Selected coin (not in Watchlist)' }] : []),
+              ...catalog.coins.map((coin) => ({
+                value: coin.id,
+                label: `${displayCoinLabel(coin)} · ${networkName(coin.network)} · ${coin.address.slice(-6)}`,
+              })),
+            ]}
+          />
         </label>
         <label>
           <span>Trader included in alert</span>
-          <div className="saved-alert-filter-input">
-            {selectedFilterTrader
+          <UiDropdown
+            className="saved-alert-filter-dropdown"
+            ariaLabel="Filter alerts by Trader"
+            leading={selectedFilterTrader
               ? <TraderAvatar name={selectedFilterTrader.name} avatarUrl={selectedFilterTrader.avatarUrl} size={24} />
-              : <Users className="saved-alert-filter-leading-icon" size={17} aria-hidden="true" />}
-            <select aria-label="Filter alerts by Trader" value={filterTraderId} disabled={loading} onChange={(event) => updateFilters(filterCoinId, event.target.value)}>
-              <option value="">All Traders</option>
-              {filterTraderId && !selectedFilterTrader && <option value={filterTraderId}>Selected Trader (not in Watchlist)</option>}
-              {catalog.people.map((person) => <option key={person.id} value={person.id}>{person.name} · {person.source === 'fomo' ? 'FOMO' : person.source === 'pumpfun' ? 'Pump.fun' : 'manually saved'}{person.providerHandle ? ` (@${person.providerHandle})` : ''}</option>)}
-            </select>
-            <ChevronDown className="saved-alert-filter-chevron" size={17} aria-hidden="true" />
-          </div>
+              : <Users className="saved-alert-filter-leading-icon" size={17} />}
+            value={filterTraderId}
+            disabled={loading}
+            onChange={(value) => updateFilters(filterCoinId, value)}
+            options={[
+              { value: '', label: 'All Traders' },
+              ...(filterTraderId && !selectedFilterTrader ? [{ value: filterTraderId, label: 'Selected Trader (not in Watchlist)' }] : []),
+              ...catalog.people.map((person) => ({
+                value: person.id,
+                label: `${person.name} · ${person.source === 'fomo' ? 'FOMO' : person.source === 'pumpfun' ? 'Pump.fun' : 'manually saved'}${person.providerHandle ? ` (@${person.providerHandle})` : ''}`,
+              })),
+            ]}
+          />
         </label>
         <div className="saved-alert-filter-footer">
           {combos.length > 0 && <span className="saved-alert-filter-count" role="status">{filteredCombos.length} of {combos.length} saved alerts shown</span>}
@@ -732,12 +747,17 @@ export function ComboWatchlists({ initialFilters, onFiltersChange }: {
               </label>
               <label className="combo-chain-filter">
                 <Filter size={13} aria-hidden="true" />
-                <select aria-label="Filter coins by chain" value={coinNetwork} onChange={(event) => setCoinNetwork(event.target.value as 'all' | Network)}>
-                  <option value="all">All chains</option>
-                  <option value="solana">Solana</option>
-                  <option value="robinhood">Robinhood Chain</option>
-                </select>
-                <ChevronDown className="combo-chain-filter-chevron" size={14} aria-hidden="true" />
+                <UiDropdown
+                  className="combo-chain-dropdown"
+                  ariaLabel="Filter coins by chain"
+                  value={coinNetwork}
+                  onChange={(value) => setCoinNetwork(value as 'all' | Network)}
+                  options={[
+                    { value: 'all', label: 'All chains' },
+                    { value: 'solana', label: 'Solana' },
+                    { value: 'robinhood', label: 'Robinhood Chain' },
+                  ]}
+                />
               </label>
             </div>
             <div className="combo-options-list" aria-label="Saved coins">
@@ -770,14 +790,17 @@ export function ComboWatchlists({ initialFilters, onFiltersChange }: {
           <div className="combo-threshold-field">
             <label>
               Holder threshold
-              <select
+              <UiDropdown
+                className="combo-threshold-dropdown"
+                ariaLabel="Holder threshold"
                 value={holderMode}
-                onChange={(event) => setHolderMode(event.target.value as ThresholdMode)}
-              >
-                <option value="any">Any selected Trader or wallet</option>
-                <option value="all">All selected Traders and wallets</option>
-                <option value="k_of_n">At least K selected Traders/wallets</option>
-              </select>
+                onChange={(value) => setHolderMode(value as ThresholdMode)}
+                options={[
+                  { value: 'any', label: 'Any selected Trader or wallet' },
+                  { value: 'all', label: 'All selected Traders and wallets' },
+                  { value: 'k_of_n', label: 'At least K selected Traders/wallets' },
+                ]}
+              />
             </label>
             {holderMode === 'k_of_n' && (
               <label className="combo-k-field">
@@ -796,14 +819,17 @@ export function ComboWatchlists({ initialFilters, onFiltersChange }: {
           <div className="combo-threshold-field">
             <label>
               Coin threshold
-              <select
+              <UiDropdown
+                className="combo-threshold-dropdown"
+                ariaLabel="Coin threshold"
                 value={coinMode}
-                onChange={(event) => setCoinMode(event.target.value as ThresholdMode)}
-              >
-                <option value="any">Any selected coin</option>
-                <option value="all">All selected coins</option>
-                <option value="k_of_n">At least K selected coins</option>
-              </select>
+                onChange={(value) => setCoinMode(value as ThresholdMode)}
+                options={[
+                  { value: 'any', label: 'Any selected coin' },
+                  { value: 'all', label: 'All selected coins' },
+                  { value: 'k_of_n', label: 'At least K selected coins' },
+                ]}
+              />
             </label>
             {coinMode === 'k_of_n' && (
               <label className="combo-k-field">
@@ -824,15 +850,17 @@ export function ComboWatchlists({ initialFilters, onFiltersChange }: {
           <legend>QUALIFYING NOTIFICATION FREQUENCY</legend>
           <label>
             How often should this alert notify you?
-            <select
-              aria-label="Notification frequency"
+            <UiDropdown
+              className="combo-frequency-dropdown"
+              ariaLabel="Notification frequency"
               value={notificationFrequency}
-              onChange={(event) => setNotificationFrequency(event.target.value as NotificationFrequency)}
-            >
-              <option value="once">Once per qualifying streak</option>
-              <option value="every_check">Every scheduler check (about {intervalLabel(checkIntervalMs)})</option>
-              <option value="limited">First N qualifying checks</option>
-            </select>
+              onChange={(value) => setNotificationFrequency(value as NotificationFrequency)}
+              options={[
+                { value: 'once', label: 'Once per qualifying streak' },
+                { value: 'every_check', label: `Every scheduler check (about ${intervalLabel(checkIntervalMs)})` },
+                { value: 'limited', label: 'First N qualifying checks' },
+              ]}
+            />
           </label>
           {notificationFrequency === 'limited' && (
             <label className="combo-frequency-limit">

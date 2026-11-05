@@ -2,10 +2,11 @@
 
 import React, { useCallback, useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Filter, Pencil, Plus, Search, Trash2, TriangleAlert, UserRound, Wallet, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Coins, Filter, Pencil, Plus, Search, Trash2, TriangleAlert, UserRound, Wallet, X } from 'lucide-react';
 import { RobinhoodChainLogo, SolLogo } from './network-logos';
 import { TraderAvatar } from './trader-avatar';
 import { CoinLabel } from './coin-icon';
+import { UiDropdown } from './ui-dropdown';
 
 type Network = 'solana' | 'robinhood';
 
@@ -296,12 +297,17 @@ export function WatchlistCatalog() {
           </label>
           <label className="watchlist-filter-select">
             <Filter size={14} aria-hidden="true" />
-            <select aria-label="Filter coins by chain" value={coinChain} onChange={(event) => setCoinChain(event.target.value as ChainFilter)}>
-              <option value="all">All chains</option>
-              <option value="solana">Solana</option>
-              <option value="robinhood">Robinhood Chain</option>
-            </select>
-            <ChevronDown className="watchlist-filter-chevron" size={15} aria-hidden="true" />
+            <UiDropdown
+              className="watchlist-filter-dropdown"
+              ariaLabel="Filter coins by chain"
+              value={coinChain}
+              onChange={(value) => setCoinChain(value as ChainFilter)}
+              options={[
+                { value: 'all', label: 'All chains' },
+                { value: 'solana', label: 'Solana' },
+                { value: 'robinhood', label: 'Robinhood Chain' },
+              ]}
+            />
           </label>
         </div>
         {filteredCoins.length ? (
@@ -503,13 +509,18 @@ export function WatchlistCatalog() {
           </label>
           <label className="watchlist-filter-select">
             <Filter size={14} aria-hidden="true" />
-            <select aria-label="Filter wallets by chain" value={walletChain} onChange={(event) => setWalletChain(event.target.value as ChainFilter)}>
-              <option value="all">All chains</option>
-              <option value="solana">Solana</option>
-              <option value="robinhood">Robinhood Chain</option>
-              <option value="unknown">Chain not recorded</option>
-            </select>
-            <ChevronDown className="watchlist-filter-chevron" size={15} aria-hidden="true" />
+            <UiDropdown
+              className="watchlist-filter-dropdown"
+              ariaLabel="Filter wallets by chain"
+              value={walletChain}
+              onChange={(value) => setWalletChain(value as ChainFilter)}
+              options={[
+                { value: 'all', label: 'All chains' },
+                { value: 'solana', label: 'Solana' },
+                { value: 'robinhood', label: 'Robinhood Chain' },
+                { value: 'unknown', label: 'Chain not recorded' },
+              ]}
+            />
           </label>
         </div>
         {filteredWallets.length || filteredLegacyWallets.length ? (

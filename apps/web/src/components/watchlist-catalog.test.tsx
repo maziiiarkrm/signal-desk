@@ -299,9 +299,8 @@ describe('WatchlistCatalog', () => {
     });
     expect(screen.getByText('COP')).toBeTruthy();
     expect(screen.queryByText('Silver')).toBeNull();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter coins by chain' }), {
-      target: { value: 'robinhood' },
-    });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter coins by chain' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Robinhood Chain' }));
     expect(screen.getByText('No coins match these filters.')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Traders/ }));
@@ -317,9 +316,8 @@ describe('WatchlistCatalog', () => {
     });
     expect(screen.getByText('EVM wallet')).toBeTruthy();
     expect(screen.queryByText('Sol wallet')).toBeNull();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter wallets by chain' }), {
-      target: { value: 'solana' },
-    });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter wallets by chain' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Solana' }));
     expect(screen.getByText('No wallets match these filters.')).toBeTruthy();
   });
 

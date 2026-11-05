@@ -112,22 +112,25 @@ describe('ComboWatchlists', () => {
     expect(await screen.findByRole('button', { name: 'Expand alert Coin one Ada alert' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Expand alert Coin one other alert' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Expand alert Coin two Ada alert' })).toBeNull();
-    expect((screen.getByRole('combobox', { name: 'Filter alerts by coin' }) as HTMLSelectElement).value).toBe('coin-1');
-    expect(document.querySelectorAll('.saved-alert-filter-chevron')).toHaveLength(2);
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter alerts by Trader' }), { target: { value: 'person-1' } });
+    expect(screen.getByRole('combobox', { name: 'Filter alerts by coin' }).textContent).toContain('Example token');
+    expect(document.querySelectorAll('.saved-alert-filter-dropdown .ui-dropdown-chevron')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter alerts by Trader' }));
+    fireEvent.click(screen.getByRole('option', { name: /Ada grouping/ }));
     expect(screen.queryByRole('button', { name: 'Expand alert Coin one other alert' })).toBeNull();
     expect(screen.getByText('1 of 3 saved alerts shown')).toBeTruthy();
     expect(new URL(window.location.href).searchParams.get('traderId')).toBe('person-1');
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter alerts by coin' }), { target: { value: 'coin-2' } });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter alerts by coin' }));
+    fireEvent.click(screen.getByRole('option', { name: /Other coin/ }));
     expect(screen.getByRole('button', { name: 'Expand alert Coin two Ada alert' })).toBeTruthy();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter alerts by Trader' }), { target: { value: 'person-2' } });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter alerts by Trader' }));
+    fireEvent.click(screen.getByRole('option', { name: /Other Trader/ }));
     expect(screen.getByText('No alerts match these filters')).toBeTruthy();
     expect(screen.getByText('No saved alert includes both “Other coin” and “Other Trader”.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByText('3 of 3 saved alerts shown')).toBeTruthy();
     expect(new URL(window.location.href).searchParams.has('coinId')).toBe(false);
     rerender(<ComboWatchlists initialFilters={{ traderId: 'person-2' }} />);
-    await waitFor(() => expect((screen.getByRole('combobox', { name: 'Filter alerts by Trader' }) as HTMLSelectElement).value).toBe('person-2'));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Filter alerts by Trader' }).textContent).toContain('Other Trader'));
     expect(screen.getByRole('button', { name: 'Expand alert Coin one other alert' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Expand alert Coin one Ada alert' })).toBeNull();
   });
@@ -193,18 +196,15 @@ describe('ComboWatchlists', () => {
     const coinOption = within(form!).getByLabelText(/Example token/).closest('label');
     expect(coinOption?.querySelector('.combo-coin-option-name .coin-icon')).not.toBeNull();
     expect(coinOption?.querySelector('.combo-coin-network svg, .combo-coin-network img')).not.toBeNull();
-    fireEvent.change(within(form!).getByLabelText('Holder threshold'), {
-      target: { value: 'k_of_n' },
-    });
+    fireEvent.click(within(form!).getByRole('combobox', { name: 'Holder threshold' }));
+    fireEvent.click(screen.getByRole('option', { name: 'At least K selected Traders/wallets' }));
     fireEvent.change(within(form!).getByLabelText('Holder K'), {
       target: { value: '1' },
     });
-    fireEvent.change(within(form!).getByLabelText('Coin threshold'), {
-      target: { value: 'all' },
-    });
-    fireEvent.change(within(form!).getByLabelText('Notification frequency'), {
-      target: { value: 'limited' },
-    });
+    fireEvent.click(within(form!).getByRole('combobox', { name: 'Coin threshold' }));
+    fireEvent.click(screen.getByRole('option', { name: 'All selected coins' }));
+    fireEvent.click(within(form!).getByRole('combobox', { name: 'Notification frequency' }));
+    fireEvent.click(screen.getByRole('option', { name: 'First N qualifying checks' }));
     fireEvent.change(within(form!).getByLabelText('Notification limit'), {
       target: { value: '3' },
     });
@@ -298,8 +298,9 @@ describe('ComboWatchlists', () => {
     await screen.findByText('No saved alerts yet');
     fireEvent.click(screen.getByRole('button', { name: 'Create alert' }));
     const frequency = await screen.findByRole('combobox', { name: 'Notification frequency' });
-    expect(within(frequency).getByRole('option', { name: 'Every scheduler check (about 5 min)' })).toBeTruthy();
-    fireEvent.change(frequency, { target: { value: 'every_check' } });
+    fireEvent.click(frequency);
+    expect(screen.getByRole('option', { name: 'Every scheduler check (about 5 min)' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: 'Every scheduler check (about 5 min)' }));
     expect(screen.getByText(/every scheduler check while the alert remains matched \(5 min\)/)).toBeTruthy();
   });
 
@@ -494,20 +495,21 @@ describe('ComboWatchlists', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search coins by name' }), {
       target: { value: 'example' },
     });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter coins by chain' }), {
-      target: { value: 'robinhood' },
-    });
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter coins by chain' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Robinhood Chain' }));
     expect(screen.getByText('No coins match these filters.')).toBeTruthy();
 
-    const holderThreshold = screen.getByLabelText('Holder threshold') as HTMLSelectElement;
-    expect(within(holderThreshold).getByRole('option', { name: 'At least K selected Traders/wallets' })).toBeTruthy();
-    fireEvent.change(holderThreshold, { target: { value: 'k_of_n' } });
+    const holderThreshold = screen.getByRole('combobox', { name: 'Holder threshold' });
+    fireEvent.click(holderThreshold);
+    expect(screen.getByRole('option', { name: 'At least K selected Traders/wallets' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: 'At least K selected Traders/wallets' }));
     const holderK = screen.getByRole('spinbutton', { name: 'Holder K' });
-    expect(holderThreshold.parentElement?.nextElementSibling).toBe(holderK.closest('label'));
+    expect(holderThreshold.closest('.combo-threshold-field')?.querySelector('.combo-k-field')).toBe(holderK.closest('label'));
 
-    const coinThreshold = screen.getByLabelText('Coin threshold') as HTMLSelectElement;
-    fireEvent.change(coinThreshold, { target: { value: 'k_of_n' } });
+    const coinThreshold = screen.getByRole('combobox', { name: 'Coin threshold' });
+    fireEvent.click(coinThreshold);
+    fireEvent.click(screen.getByRole('option', { name: 'At least K selected coins' }));
     const coinK = screen.getByRole('spinbutton', { name: 'Coin K' });
-    expect(coinThreshold.parentElement?.nextElementSibling).toBe(coinK.closest('label'));
+    expect(coinThreshold.closest('.combo-threshold-field')?.querySelector('.combo-k-field')).toBe(coinK.closest('label'));
   });
 });
