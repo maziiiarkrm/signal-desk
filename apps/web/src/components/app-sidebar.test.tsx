@@ -35,6 +35,7 @@ describe('AppSidebar visual shell navigation', () => {
       screen.getByRole('link', { name: /Watchlist/ }).getAttribute('aria-current'),
     ).toBe('page');
     expect(screen.queryByRole('link', { name: /Leaderboard/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /admin/i })).toBeNull();
   });
 
   it('keeps the visual utility actions mapped to existing routes', () => {
