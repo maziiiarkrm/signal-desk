@@ -25,6 +25,7 @@ import { registerAlertRoutes } from './routes/alerts.js';
 import { registerSyncRoutes } from './routes/sync.js';
 import { registerDataRoutes } from './routes/data.js';
 import { registerGraphRoutes } from './routes/graph.js';
+import { registerAdminRoutes } from './admin.js';
 import type { TokenMetadataResolver } from './providers/token-metadata.js';
 
 const prisma = new PrismaClient();
@@ -54,6 +55,7 @@ export async function createApiApp(
     prisma?: PrismaClient;
     tokenMetadataResolver?: TokenMetadataResolver;
     authFetcher?: typeof fetch;
+    workerFetcher?: typeof fetch;
   } = {},
 ) {
   const database = dependencies.prisma ?? prisma;
@@ -306,5 +308,6 @@ export async function createApiApp(
   registerSyncRoutes(app, database);
   registerDataRoutes(app, database);
   registerGraphRoutes(app, database);
+  registerAdminRoutes(app, database, dependencies.workerFetcher);
   return app;
 }

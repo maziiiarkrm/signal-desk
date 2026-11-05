@@ -13,7 +13,7 @@ describeDatabase('X OAuth sign-in PostgreSQL/API integration', () => {
 
   afterAll(async () => {
     await app?.close();
-    await db.xOAuthAccount.deleteMany({ where: { xUserId } });
+    await db.user.deleteMany({ where: { xOAuthAccount: { is: { xUserId } } } });
     await db.$disconnect();
     vi.unstubAllEnvs();
   });
@@ -77,6 +77,7 @@ describeDatabase('X OAuth sign-in PostgreSQL/API integration', () => {
     expect(me.statusCode).toBe(200);
     expect(me.json().data.user).toMatchObject({
       authProvider: 'x',
+      xUserId,
       xUsername: 'signal_user',
       displayName: 'Signal User',
       email: null,

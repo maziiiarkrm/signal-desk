@@ -707,7 +707,7 @@ function publicUser(user: {
   email: string;
   emailVerifiedAt?: Date | null;
   createdAt: Date;
-  xOAuthAccount?: { username: string; displayName: string | null } | null;
+  xOAuthAccount?: { xUserId: string; username: string; displayName: string | null } | null;
   workspace?: { notificationEmail: string | null; notificationEmailVerifiedAt: Date | null } | null;
 }) {
   const xOAuthAccount = user.xOAuthAccount ?? null;
@@ -716,6 +716,7 @@ function publicUser(user: {
     email: user.workspace?.notificationEmail ?? (xOAuthAccount ? null : user.email),
     emailVerified: Boolean(user.workspace?.notificationEmailVerifiedAt ?? user.emailVerifiedAt),
     authProvider: xOAuthAccount ? 'x' : 'email',
+    xUserId: xOAuthAccount?.xUserId ?? null,
     xUsername: xOAuthAccount?.username ?? null,
     displayName: xOAuthAccount?.displayName ?? null,
     createdAt: user.createdAt,
