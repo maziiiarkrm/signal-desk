@@ -125,6 +125,19 @@ and callback use the same host. X sign-in uses PKCE and the
 `tweet.read users.read` scopes for account identification; SignalDesk does not
 read timelines or publish posts.
 
+For production on the custom domain, register this exact callback URL in the X
+Developer Console and set the same value on the Railway **API service**:
+
+```env
+X_OAUTH_REDIRECT_URI=https://signaldesk.world/backend/api/v1/auth/x/callback
+APP_BASE_URL=https://signaldesk.world
+```
+
+Make sure the API's `WEB_ORIGINS` includes `https://signaldesk.world`, then
+redeploy/restart the API. The OAuth callback origin controls the browser host
+used for sign-in cookies; if it points at a Railway URL, the app intentionally
+moves sign-in to that host rather than losing the session cookie on return.
+
 ### Trader search and coin logos
 
 1. Sign in at [pumpfomo.com](https://pumpfomo.com/signin).
