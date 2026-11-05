@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Keypair } from '@solana/web3.js';
 import { ChainWalletExplorer } from './chain-wallet-explorer.js';
 
 const solanaAddress = 'So11111111111111111111111111111111111111112';
@@ -247,5 +248,61 @@ describe('direct public chain wallet explorer', () => {
       nativeBalance: { quantity: '1', symbol: 'ETH', usdPrice: 2_000 },
       capabilities: { nativeBalance: 'supported', tokenHoldings: 'unsupported', recentActivity: 'unsupported' },
     });
+  });
+
+  it('enriches logos through PumpFomo only for the five highest-value returned wallet holdings', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('SOLANA_RPC_URL', 'https://rpc.example.test/solana');
+    vi.stubEnv('HELIUS_API_KEY', 'helius-test');
+    vi.stubEnv('PUMPFOMO_API_KEY', 'pumpfomo-test');
+    const mints = Array.from({ length: 7 }, () => Keypair.generate().publicKey.toBase58());
+    const logoRequests: string[] = [];
+    const fetcher = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('https://mainnet.helius-rpc.com/')) {
+        const body = JSON.parse(String(init?.body)) as { params: { ids: string[] } };
+        return rpc(body.params.ids.map((id) => ({
+          id,
+          token_info: { symbol: `S${mints.indexOf(id)}`, price_info: { price_per_token: mints.indexOf(id) + 1, currency: 'USD' } },
+        })));
+      }
+      if (url === 'https://api.coinbase.com/v2/prices/SOL-USD/spot')
+        return Response.json({ data: { amount: '100', base: 'SOL', currency: 'USD' } });
+      if (url.startsWith('https://api.pumpfomo.com/v1/pump/coins/')) {
+        const mint = decodeURIComponent(url.split('/').at(-1)!);
+        logoRequests.push(mint);
+        return Response.json({ data: { mint, name: `Token ${mints.indexOf(mint)}`, symbol: `S${mints.indexOf(mint)}`, image_uri: `https://example.test/${mint}.png` } });
+      }
+      const body = JSON.parse(String(init?.body)) as { method: string; params: unknown[] };
+      if (body.method === 'getBalance') return rpc({ value: 0 });
+      if (body.method === 'getSignaturesForAddress') return rpc([]);
+      if (body.method === 'getTokenAccountsByOwner') {
+        const program = (body.params[1] as { programId: string }).programId;
+        const value = program === 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
+          ? mints.map((mint, index) => ({
+              account: {
+                data: {
+                  parsed: {
+                    info: {
+                      mint,
+                      tokenAmount: { amount: String(index + 1), decimals: 0 },
+                    },
+                  },
+                },
+              },
+            }))
+          : [];
+        return rpc({ value });
+      }
+      throw new Error(`Unexpected request ${url} (${body.method})`);
+    });
+
+    const result = await new ChainWalletExplorer(fetcher).inspect('solana', solanaAddress);
+
+    expect(result.tokenHoldings).toHaveLength(7);
+    const expectedTopFive = [...result.tokenHoldings].sort((a, b) => (b.usdValue ?? -1) - (a.usdValue ?? -1)).slice(0, 5).map((holding) => holding.address);
+    expect(logoRequests).toHaveLength(5);
+    expect(logoRequests.sort()).toEqual(expectedTopFive.sort());
+    expect(result.tokenHoldings.filter((holding) => holding.imageUrl)).toHaveLength(5);
   });
 });

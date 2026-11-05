@@ -610,23 +610,29 @@ export function ComboWatchlists({ initialFilters, onFiltersChange }: {
         <label>
           <span>Coin included in alert</span>
           <div className="saved-alert-filter-input">
-            {selectedFilterCoin && <CoinIcon name={displayCoinLabel(selectedFilterCoin)} imageUrl={selectedFilterCoin.metadataImageUrl} size={24} />}
+            {selectedFilterCoin
+              ? <CoinIcon name={displayCoinLabel(selectedFilterCoin)} imageUrl={selectedFilterCoin.metadataImageUrl} size={24} />
+              : <Coins className="saved-alert-filter-leading-icon" size={17} aria-hidden="true" />}
             <select aria-label="Filter alerts by coin" value={filterCoinId} disabled={loading} onChange={(event) => updateFilters(event.target.value, filterTraderId)}>
               <option value="">All coins</option>
               {filterCoinId && !selectedFilterCoin && <option value={filterCoinId}>Selected coin (not in Watchlist)</option>}
               {catalog.coins.map((coin) => <option key={coin.id} value={coin.id}>{displayCoinLabel(coin)} · {networkName(coin.network)} · {coin.address.slice(-6)}</option>)}
             </select>
+            <ChevronDown className="saved-alert-filter-chevron" size={17} aria-hidden="true" />
           </div>
         </label>
         <label>
           <span>Trader included in alert</span>
           <div className="saved-alert-filter-input">
-            {selectedFilterTrader && <TraderAvatar name={selectedFilterTrader.name} avatarUrl={selectedFilterTrader.avatarUrl} size={24} />}
+            {selectedFilterTrader
+              ? <TraderAvatar name={selectedFilterTrader.name} avatarUrl={selectedFilterTrader.avatarUrl} size={24} />
+              : <Users className="saved-alert-filter-leading-icon" size={17} aria-hidden="true" />}
             <select aria-label="Filter alerts by Trader" value={filterTraderId} disabled={loading} onChange={(event) => updateFilters(filterCoinId, event.target.value)}>
               <option value="">All Traders</option>
               {filterTraderId && !selectedFilterTrader && <option value={filterTraderId}>Selected Trader (not in Watchlist)</option>}
               {catalog.people.map((person) => <option key={person.id} value={person.id}>{person.name} · {person.source === 'fomo' ? 'FOMO' : person.source === 'pumpfun' ? 'Pump.fun' : 'manually saved'}{person.providerHandle ? ` (@${person.providerHandle})` : ''}</option>)}
             </select>
+            <ChevronDown className="saved-alert-filter-chevron" size={17} aria-hidden="true" />
           </div>
         </label>
         <div className="saved-alert-filter-footer">
@@ -731,6 +737,7 @@ export function ComboWatchlists({ initialFilters, onFiltersChange }: {
                   <option value="solana">Solana</option>
                   <option value="robinhood">Robinhood Chain</option>
                 </select>
+                <ChevronDown className="combo-chain-filter-chevron" size={14} aria-hidden="true" />
               </label>
             </div>
             <div className="combo-options-list" aria-label="Saved coins">

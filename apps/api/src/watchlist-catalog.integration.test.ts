@@ -258,6 +258,37 @@ describeDatabase('watchlist catalog PostgreSQL/API integration', () => {
     ).toBeNull();
     expect(await db.watchlistPerson.findUnique({ where: { id: personId } })).toBeNull();
 
+    const existingTrader = await app.inject({ method: 'POST', url: '/api/v1/watchlist/people', headers: headers(userA), payload: { name: `Existing Trader ${suffix}` } });
+    expect(existingTrader.statusCode).toBe(201);
+    const convertExistingAddress = Keypair.generate().publicKey.toBase58();
+    const convertExistingWallet = await app.inject({ method: 'POST', url: '/api/v1/watchlist/wallets', headers: headers(userA), payload: { network: 'solana', address: convertExistingAddress, label: 'Wallet before conversion' } });
+    expect(convertExistingWallet.statusCode).toBe(201);
+    const assignedToTrader = await app.inject({
+      method: 'POST', url: `/api/v1/watchlist/wallets/${convertExistingWallet.json().data.id}/assign-trader`,
+      headers: headers(userA), payload: { personId: existingTrader.json().data.id },
+    });
+    expect(assignedToTrader.statusCode).toBe(200);
+    expect(assignedToTrader.json().data).toMatchObject({ person: { id: existingTrader.json().data.id, name: `Existing Trader ${suffix}` }, wallet: { personId: existingTrader.json().data.id, label: null } });
+    const duplicateAssignment = await app.inject({
+      method: 'POST', url: `/api/v1/watchlist/wallets/${convertExistingWallet.json().data.id}/assign-trader`,
+      headers: headers(userA), payload: { personId: existingTrader.json().data.id },
+    });
+    expect(duplicateAssignment.statusCode).toBe(409);
+    expect(duplicateAssignment.json().error.message).toContain(`“Existing Trader ${suffix}”`);
+
+    const convertNewAddress = Keypair.generate().publicKey.toBase58();
+    const convertNewWallet = await app.inject({ method: 'POST', url: '/api/v1/watchlist/wallets', headers: headers(userA), payload: { network: 'solana', address: convertNewAddress, label: 'Create trader from wallet' } });
+    const createAndAssign = await app.inject({
+      method: 'POST', url: `/api/v1/watchlist/wallets/${convertNewWallet.json().data.id}/assign-trader`,
+      headers: headers(userA), payload: { name: `Created from wallet ${suffix}` },
+    });
+    expect(createAndAssign.statusCode).toBe(200);
+    expect(createAndAssign.json().data).toMatchObject({
+      person: { name: `Created from wallet ${suffix}`, source: 'manual', wallets: [{ id: convertNewWallet.json().data.id }] },
+      wallet: { id: convertNewWallet.json().data.id, personId: createAndAssign.json().data.person.id, label: null },
+    });
+    expect(await db.watchlistPerson.count({ where: { workspaceId: userA.workspaceId, name: `Created from wallet ${suffix}` } })).toBe(1);
+
     const coinResponse = await app.inject({
       method: 'POST',
       url: '/api/v1/watchlist/coins',

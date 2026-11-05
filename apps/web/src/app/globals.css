@@ -928,6 +928,7 @@ footer {
 .coin-icon img { width: 100%; height: 100%; object-fit: cover; }
 .coin-with-icon { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; vertical-align: middle; }
 .coin-with-icon > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.wallet-explorer-list-note { margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .overview-selected-coins { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .fomo-reuse-wallets { display: grid; gap: 10px; padding: 16px; border: 1px solid rgba(199,244,59,.25); border-radius: 12px; background: rgba(199,244,59,.04); }
 .fomo-reuse-wallets > b { color: var(--text); font-size: 14px; }
@@ -1267,6 +1268,7 @@ footer {
   padding: 18px 22px;
 }
 .watchlist-trader-card { grid-template-columns: minmax(0, 1fr); }
+.watchlist-readonly-card:has(.wallet-convert-panel) { grid-template-columns: minmax(0, 1fr); }
 .watchlist-card-content { display: grid; gap: 8px; min-width: 0; }
 .watchlist-wallet-content { grid-template-columns: minmax(0, 1.8fr) minmax(0, 1.2fr); align-items: center; gap: 12px 26px; }
 .watchlist-trader-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -1279,8 +1281,15 @@ footer {
 .watchlist-error-action { margin-left: 12px; display: inline-flex; }
 .saved-alert-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
 .saved-alert-filters > label { display: grid; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; }
-.saved-alert-filter-input { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.saved-alert-filter-input select { width: 100%; min-width: 0; padding: 10px 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+.saved-alert-filter-input { position: relative; display: flex; align-items: center; min-width: 0; }
+.saved-alert-filter-input > .coin-icon,
+.saved-alert-filter-leading-icon,
+.saved-alert-filter-input > .trader-avatar { position: absolute; z-index: 1; left: 12px; pointer-events: none; }
+.saved-alert-filter-leading-icon { color: var(--muted); }
+.saved-alert-filter-chevron { position: absolute; right: 12px; color: var(--text-2); pointer-events: none; }
+.saved-alert-filter-input select { appearance: none; -webkit-appearance: none; width: 100%; min-width: 0; padding: 10px 40px 10px 42px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.saved-alert-filter-input select:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.saved-alert-filter-input select option { background: var(--panel); color: var(--text); }
 .saved-alert-filter-count { color: var(--muted); font-size: 11px; align-self: center; }
 .saved-alert-filter-footer { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .saved-alert-filter-footer:empty { display: none; }
@@ -1293,6 +1302,13 @@ footer {
 .watchlist-address-detail > span { color: var(--muted); font-size: 9px; text-transform: uppercase; letter-spacing: .07em; }
 .watchlist-address-detail .watchlist-full-address { overflow-wrap: normal; word-break: normal; white-space: nowrap; }
 .watchlist-card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+.watchlist-card-actions:has(.wallet-convert-panel) { align-items: stretch; flex-direction: column; }
+.wallet-convert-panel { width: 100%; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.025); }
+.wallet-convert-panel .wallet-save-subview,
+.wallet-convert-panel .wallet-save-create-form { width: 100%; }
+.wallet-convert-panel .wallet-save-trader-search { display: flex; flex-flow: row nowrap; align-items: center; gap: 9px; width: min(100%, 520px); min-height: 42px; padding: 0 12px; }
+.wallet-convert-panel .wallet-save-trader-search > svg { flex: 0 0 auto; }
+.wallet-convert-panel .wallet-save-trader-search input { display: block; flex: 1 1 0%; width: auto; min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; outline: 0; box-shadow: none; background: transparent; }
 .watchlist-card-actions:has(.watchlist-delete-confirm) { grid-column: 1 / -1; justify-content: flex-end; }
 .watchlist-card-actions > .text-button { justify-content: flex-end; }
 .watchlist-icon-action {
@@ -1316,7 +1332,7 @@ footer {
 .watchlist-card-actions .watchlist-delete-confirm { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; }
 .watchlist-readonly-card .catalog-card-title > b { min-width: 0; overflow-wrap: anywhere; }
 .watchlist-readonly-card > code { min-width: 0; overflow-wrap: anywhere; }
-.watchlist-readonly-card .watchlist-coin-symbol { color: var(--lime); font-weight: 650; }
+.watchlist-coin-identity .catalog-card-title > b { color: var(--lime); font-weight: 650; }
 .watchlist-entry-type { flex: 0 0 auto; color: var(--muted); font-size: 9px; text-transform: uppercase; letter-spacing: .06em; }
 .watchlist-wallet-list li code { overflow-wrap: anywhere; }
 .watchlist-linked-wallets { display: grid; gap: 7px; }
@@ -1372,6 +1388,7 @@ footer {
 .watchlist-filter-bar { display: flex; align-items: center; gap: 10px; width: 100%; }
 .watchlist-search-field,
 .watchlist-filter-select {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -1390,8 +1407,9 @@ footer {
 .watchlist-search-field input::placeholder { color: var(--muted); }
 .watchlist-search-field:focus-within,
 .watchlist-filter-select:focus-within { border-color: rgba(199, 244, 59, .42); box-shadow: 0 0 0 3px rgba(199, 244, 59, .07); }
-.watchlist-filter-select { flex: 0 0 auto; }
-.watchlist-filter-select select { cursor: pointer; }
+.watchlist-filter-select { flex: 0 0 auto; padding-right: 32px; }
+.watchlist-filter-select select { appearance: none; -webkit-appearance: none; padding-right: 2px; cursor: pointer; }
+.watchlist-filter-chevron { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--text-2); pointer-events: none; }
 .watchlist-filter-select option { background: var(--panel); color: var(--text); }
 .watchlist-add-trader-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 0 14px; border: 1px solid rgba(199, 244, 59, .24); border-radius: 11px; background: rgba(199, 244, 59, .08); color: var(--lime); font-size: 10px; font-weight: 650; white-space: nowrap; cursor: pointer; transition: border-color .14s ease, background .14s ease, transform .14s ease; }
 .watchlist-add-trader-button:hover:not(:disabled) { transform: translateY(-1px); border-color: rgba(199, 244, 59, .42); background: rgba(199, 244, 59, .13); }
@@ -1528,8 +1546,9 @@ footer {
 .combo-selector-search input::placeholder { color: var(--muted); }
 .combo-selector-search:focus-within,
 .combo-chain-filter:focus-within { border-color: rgba(199, 244, 59, .38); box-shadow: 0 0 0 2px rgba(199, 244, 59, .06); }
-.combo-chain-filter { flex: 0 0 170px; }
-.combo-chain-filter select { cursor: pointer; }
+.combo-chain-filter { position: relative; flex: 0 0 170px; padding-right: 30px; }
+.combo-chain-filter select { appearance: none; -webkit-appearance: none; cursor: pointer; }
+.combo-chain-filter-chevron { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); color: var(--text-2); pointer-events: none; }
 .combo-chain-filter option { background: var(--panel); color: var(--text); }
 .combo-coin-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; }
 .combo-options-list { display: grid; align-content: start; max-height: 210px; min-height: 0; overflow-y: auto; padding-right: 3px; scrollbar-width: thin; }

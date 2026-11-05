@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { Check, Coins, Filter, Pencil, Plus, Search, Trash2, TriangleAlert, UserRound, Wallet, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Coins, Filter, Pencil, Plus, Search, Trash2, TriangleAlert, UserRound, Wallet, X } from 'lucide-react';
 import { RobinhoodChainLogo, SolLogo } from './network-logos';
 import { TraderAvatar } from './trader-avatar';
 import { CoinLabel } from './coin-icon';
@@ -301,6 +301,7 @@ export function WatchlistCatalog() {
               <option value="solana">Solana</option>
               <option value="robinhood">Robinhood Chain</option>
             </select>
+            <ChevronDown className="watchlist-filter-chevron" size={15} aria-hidden="true" />
           </label>
         </div>
         {filteredCoins.length ? (
@@ -310,11 +311,8 @@ export function WatchlistCatalog() {
                 <div className="watchlist-card-content watchlist-coin-content">
                   <div className="watchlist-coin-identity">
                     <div className="catalog-card-title">
-                      <b><CoinLabel name={coin.alias || coin.metadataName || coin.metadataSymbol || 'Metadata unavailable'} imageUrl={coin.metadataImageUrl} size={32} /></b>
+                      <b><CoinLabel name={coin.metadataSymbol || coin.alias || coin.metadataName || 'Metadata unavailable'} imageUrl={coin.metadataImageUrl} size={32} /></b>
                     </div>
-                    {coin.metadataName && coin.metadataSymbol && (
-                      <small className="watchlist-coin-symbol">{coin.metadataSymbol}</small>
-                    )}
                     {metadataStatusLabel(coin.metadataStatus) && (
                       <small className="watchlist-coin-status">{metadataStatusLabel(coin.metadataStatus)}</small>
                     )}
@@ -511,6 +509,7 @@ export function WatchlistCatalog() {
               <option value="robinhood">Robinhood Chain</option>
               <option value="unknown">Chain not recorded</option>
             </select>
+            <ChevronDown className="watchlist-filter-chevron" size={15} aria-hidden="true" />
           </label>
         </div>
         {filteredWallets.length || filteredLegacyWallets.length ? (
@@ -532,11 +531,17 @@ export function WatchlistCatalog() {
                   </div>
                 </div>
                 <div className="watchlist-card-actions">
-                  <DeleteControl
-                    label="Delete wallet"
-                    confirmation="Permanently remove this wallet from your watchlist?"
+                  <AssignWalletControl
+                    wallet={wallet}
+                    people={catalog.people}
                     busy={busy}
-                    onConfirm={() => runMutation(
+                    onAssign={(body) => runMutation(
+                      `/backend/api/v1/watchlist/wallets/${wallet.id}/assign-trader`,
+                      'POST',
+                      body,
+                      'Wallet assigned to Trader.',
+                    )}
+                    onDelete={() => runMutation(
                       `/backend/api/v1/watchlist/wallets/${wallet.id}`,
                       'DELETE',
                       undefined,
@@ -740,6 +745,102 @@ function DeleteControl({
     );
 
   return <DeleteConfirmation label={label} confirmation={confirmation} busy={busy} onConfirm={onConfirm} onClose={() => setConfirming(false)} />;
+}
+
+function AssignWalletControl({ wallet, people, busy, onAssign, onDelete }: {
+  wallet: WalletRecord;
+  people: PersonRecord[];
+  busy: boolean;
+  onAssign: (body: { personId: string } | { name: string }) => Promise<boolean>;
+  onDelete: () => Promise<boolean>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [traderFilter, setTraderFilter] = useState('');
+  const [name, setName] = useState('');
+  const filteredPeople = people.filter((person) =>
+    person.name.toLowerCase().includes(traderFilter.trim().toLowerCase()),
+  );
+
+  async function createAndAssign(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!name.trim()) return;
+    if (await onAssign({ name: name.trim() })) {
+      setOpen(false);
+      setCreating(false);
+      setTraderFilter('');
+      setName('');
+    }
+  }
+
+  if (!open)
+    return <>
+      <button className="watchlist-add-trader-button" type="button" disabled={busy}
+        aria-label={`Convert wallet to Trader ${wallet.address}`}
+        onClick={() => { setOpen(true); setCreating(false); setTraderFilter(''); }}>
+        <UserRound size={14} /> Convert to Trader
+      </button>
+      <DeleteControl
+        label="Delete wallet"
+        confirmation="Permanently remove this wallet from your watchlist?"
+        busy={busy}
+        onConfirm={onDelete}
+      />
+    </>;
+
+  return <div className="wallet-convert-panel" role="group" aria-label={`Convert wallet ${wallet.address} to Trader`}>
+    {!creating ? <div className="wallet-save-subview">
+      <div className="wallet-save-subview-heading">
+        <button type="button" className="wallet-save-back" aria-label="Close Trader picker" disabled={busy} onClick={() => setOpen(false)}>
+          <ChevronLeft size={16} />
+        </button>
+        <div>
+          <h4>Choose a Trader</h4>
+          <p>Select an existing Trader or create a new one.</p>
+        </div>
+      </div>
+      {people.length > 0 && <label className="wallet-save-trader-search">
+        <Search size={15} aria-hidden="true" />
+        <input type="search" aria-label="Search Traders to assign wallet" placeholder="Search by Trader name…" value={traderFilter} onChange={(event) => setTraderFilter(event.target.value)} />
+      </label>}
+      {filteredPeople.length > 0 ? <div className="wallet-save-trader-list" aria-label="Saved Traders">
+        {filteredPeople.map((person) => (
+          <button key={person.id} type="button" className="wallet-save-trader-option" aria-label={`Add wallet to ${person.name}`} disabled={busy} onClick={async () => { if (await onAssign({ personId: person.id })) setOpen(false); }}>
+            <span className="wallet-save-trader-avatar" aria-hidden="true"><TraderAvatar name={person.name} avatarUrl={person.avatarUrl} size={30} /></span>
+            <span className="wallet-save-trader-copy">
+              <strong title={person.name}>{person.name}</strong>
+              <small>{person.wallets.length} {person.wallets.length === 1 ? 'wallet' : 'wallets'}</small>
+            </span>
+            <span className="wallet-save-trader-cta">{busy ? 'Adding…' : 'Add wallet'}<ChevronRight size={15} /></span>
+          </button>
+        ))}
+      </div> : <div className="wallet-save-empty-traders">
+        <span className="wallet-save-empty-icon"><UserRound size={17} /></span>
+        <div>
+          <strong>{people.length ? 'No matching Traders' : 'No Traders yet'}</strong>
+          <small>{people.length ? 'Try another name or create a new Trader.' : 'Create one to keep this wallet organized.'}</small>
+        </div>
+      </div>}
+      <button type="button" className="wallet-save-create-link" disabled={busy} onClick={() => setCreating(true)}>
+        <Plus size={16} /> Create a new Trader
+      </button>
+    </div> : <form className="wallet-save-create-form" onSubmit={(event) => void createAndAssign(event)}>
+      <div className="wallet-save-subview-heading">
+        <button type="button" className="wallet-save-back" aria-label="Back to Trader picker" disabled={busy} onClick={() => setCreating(false)}>
+          <ChevronLeft size={16} />
+        </button>
+        <div>
+          <h4>New Trader</h4>
+          <p>This wallet will be added as their first address.</p>
+        </div>
+      </div>
+      <label htmlFor={`new-wallet-trader-${wallet.id}`}>Trader name</label>
+      <input id={`new-wallet-trader-${wallet.id}`} className="wallet-label-input" aria-label="New Trader name for wallet" placeholder="Enter a name for this Trader" required maxLength={64} value={name} onChange={(event) => setName(event.target.value)} disabled={busy} />
+      <div className="wallet-save-form-actions">
+        <button className="wallet-save-submit" type="submit" disabled={busy || !name.trim()}>{busy ? 'Creating Trader…' : 'Create Trader & Add Wallet'}<ChevronRight size={15} /></button>
+      </div>
+    </form>}
+  </div>;
 }
 
 function DeleteConfirmation({ label, confirmation, busy, onConfirm, onClose }: {

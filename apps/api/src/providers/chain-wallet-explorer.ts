@@ -2,6 +2,7 @@ import type { WatchlistNetwork } from '@prisma/client';
 import { normalizeWatchlistAddress } from '@cti/shared';
 import { TokenMetadataResolver } from './token-metadata.js';
 import { WalletMarketDataResolver } from './wallet-market-data.js';
+import { getPumpFomoCoin, isPumpFomoConfigured } from './pumpfomo-client.js';
 
 type Fetcher = typeof fetch;
 
@@ -306,7 +307,7 @@ export class ChainWalletExplorer {
       this.rpc(endpoint.url, 'getBalance', [address, { commitment: 'confirmed' }]),
       this.rpc(endpoint.url, 'getSignaturesForAddress', [
         address,
-        { limit: 10, commitment: 'confirmed' },
+        { limit: 100, commitment: 'confirmed' },
       ]),
       ...SOLANA_TOKEN_PROGRAMS.map((programId) =>
         this.rpc(endpoint.url, 'getTokenAccountsByOwner', [
@@ -393,7 +394,7 @@ export class ChainWalletExplorer {
       .filter((holding) => !marketQuotes.get(holding.address.toLowerCase())?.symbol)
       .slice(0, 24);
     const metadata = await mapWithConcurrency(missingSymbols, 6, (holding) =>
-      this.metadataResolver.resolve('solana', holding.address),
+      this.metadataResolver.resolve('solana', holding.address, { includePumpFomo: false }),
     );
     for (const [index, result] of metadata.entries()) {
       const holding = missingSymbols[index];
@@ -426,6 +427,26 @@ export class ChainWalletExplorer {
       observedAt,
     );
 
+    // Balance and quote data for every asset is needed to calculate the total
+    // and rank holdings, but spendable PumpFomo logo lookups are limited to the
+    // five rows the Wallet Explorer actually displays.
+    const topHoldings = [...tokenHoldings].sort((left, right) => {
+      if (left.usdValue === null) return right.usdValue === null ? 0 : 1;
+      if (right.usdValue === null) return -1;
+      return right.usdValue - left.usdValue;
+    }).slice(0, 5);
+    if (isPumpFomoConfigured()) {
+      const missingTopLogos = topHoldings.filter((holding) => !holding.imageUrl);
+      const logoResults = await mapWithConcurrency(missingTopLogos, 1, async (holding) => {
+        try { return await getPumpFomoCoin(holding.address, this.fetcher); }
+        catch { return null; }
+      });
+      for (const [index, logo] of logoResults.entries()) {
+        const holding = missingTopLogos[index];
+        if (holding && logo?.imageUrl) holding.imageUrl = logo.imageUrl;
+      }
+    }
+
     let recentActivity: WalletExplorerActivity[] = [];
     let activityStatus: 'supported' | 'unavailable' = 'unavailable';
     if (signatureResult.status === 'fulfilled' && Array.isArray(signatureResult.value)) {
@@ -455,7 +476,9 @@ export class ChainWalletExplorer {
       status: !supported ? 'unavailable' : allSupported ? 'available' : 'partial',
       observedAt,
       nativeBalance,
-      tokenHoldings,
+      tokenHoldings: tokenHoldings.map((holding) => topHoldings.some((top) => top.address === holding.address)
+        ? holding
+        : { ...holding, imageUrl: null }),
       valuation,
       recentActivity,
       capabilities: {

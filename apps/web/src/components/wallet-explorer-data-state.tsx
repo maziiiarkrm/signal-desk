@@ -146,6 +146,13 @@ export function WalletExplorerDataState({ state }: { state: RequestState }) {
       </section>
     );
 
+  const topHoldings = [...data.tokenHoldings].sort((left, right) => {
+    if (left.usdValue === null) return right.usdValue === null ? 0 : 1;
+    if (right.usdValue === null) return -1;
+    return right.usdValue - left.usdValue;
+  }).slice(0, 5);
+  const recentTransactions = data.recentActivity.slice(0, 5);
+
   return (
     <section className="wallet-explorer-results" aria-label="Wallet balances and activity">
       <div className="wallet-explorer-summary">
@@ -184,8 +191,9 @@ export function WalletExplorerDataState({ state }: { state: RequestState }) {
       <section className="panel wallet-explorer-section">
         <h3>Token holdings · ticker, quantity, and estimated value</h3>
         {data.tokenHoldings.length ? (
+          <>
           <ul>
-            {data.tokenHoldings.map((holding) => (
+            {topHoldings.map((holding) => (
               <li key={holding.address}>
                 <div className="wallet-holding-identity">
                   <b><CoinLabel name={holding.symbol || shortAddress(holding.address)} imageUrl={holding.imageUrl} size={28} /></b>
@@ -202,13 +210,21 @@ export function WalletExplorerDataState({ state }: { state: RequestState }) {
               </li>
             ))}
           </ul>
+          <p className="wallet-explorer-list-note">
+            {data.tokenHoldings.length > 5
+              ? `Showing the 5 highest-value holdings of ${data.tokenHoldings.length} returned · ${data.tokenHoldings.length - 5} more not shown.`
+              : `Showing all ${data.tokenHoldings.length} holdings returned.`}
+            {!data.valuation.tokenBalancesComplete ? ' The provider reported an incomplete token list.' : ''}
+          </p>
+          </>
         ) : <p className="catalog-empty">No token holdings were returned.</p>}
       </section>
       <section className="panel wallet-explorer-section">
         <h3>Recent transactions · {data.capabilities.recentActivity}</h3>
         {data.recentActivity.length ? (
+          <>
           <ul>
-            {data.recentActivity.map((activity) => (
+            {recentTransactions.map((activity) => (
               <li key={activity.signature}>
                 <code>{activity.signature}</code>
                 <span>{activity.successful ? 'Confirmed' : 'Failed'}</span>
@@ -216,6 +232,12 @@ export function WalletExplorerDataState({ state }: { state: RequestState }) {
               </li>
             ))}
           </ul>
+          <p className="wallet-explorer-list-note">
+            {data.recentActivity.length > 5
+              ? `Showing the 5 newest of ${data.recentActivity.length} transactions returned · ${data.recentActivity.length - 5} more not shown${data.recentActivity.length === 100 ? '. The RPC result is capped at 100.' : '.'}`
+              : `Showing all ${data.recentActivity.length} recent transactions returned.`}
+          </p>
+          </>
         ) : <p className="catalog-empty">No recent transaction signatures were returned.</p>}
       </section>
       <p className="wallet-explorer-note">

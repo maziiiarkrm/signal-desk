@@ -28,6 +28,46 @@ afterEach(() => {
 });
 
 describe('WatchlistCatalog', () => {
+  it.each(['existing', 'new'] as const)('converts a standalone wallet to a %s Trader', async (target) => {
+    const wallet = { id: 'standalone-to-convert', network: 'solana', address: '11111111111111111111111111111111', label: 'Wallet label' };
+    const trader = { id: 'trader-existing', name: 'Existing Trader', source: 'manual', wallets: [] as unknown[] };
+    const catalog = { people: target === 'existing' ? [trader] : [], wallets: [wallet], coins: [], legacyWallets: [], existingEntries: [] };
+    let submittedBody: Record<string, unknown> | null = null;
+    let wasConverted = false;
+    const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === catalogUrl) return jsonResponse({ data: { ...catalog, wallets: wasConverted ? [] : catalog.wallets, people: wasConverted ? [{ ...trader, wallets: [wallet] }] : catalog.people } });
+      if (url.endsWith('/auth/csrf')) return jsonResponse({ data: { csrfToken: 'csrf' } });
+      if (url.endsWith('/assign-trader') && init?.method === 'POST') {
+        submittedBody = JSON.parse(String(init.body));
+        wasConverted = true;
+        return jsonResponse({ data: {} });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal('fetch', fetcher);
+    render(<WatchlistCatalog />);
+    fireEvent.click(await screen.findByRole('button', { name: /Wallets/ }));
+    fireEvent.click(screen.getByRole('button', { name: `Convert wallet to Trader ${wallet.address}` }));
+    expect(screen.queryByRole('button', { name: 'Delete wallet' })).toBeNull();
+    if (target === 'existing') {
+      expect(screen.getByRole('searchbox', { name: 'Search Traders to assign wallet' })).toBeTruthy();
+      expect(document.querySelector('[aria-label="Saved Traders"]')).not.toBeNull();
+      expect(screen.getByText('0 wallets')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Add wallet to Existing Trader' }));
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: 'Create a new Trader' }));
+      expect(screen.queryByRole('button', { name: 'Delete wallet' })).toBeNull();
+      fireEvent.change(screen.getByRole('textbox', { name: 'New Trader name for wallet' }), { target: { value: 'Created from wallet' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create Trader & Add Wallet' }));
+    }
+    expect(await screen.findByText('Wallet assigned to Trader.')).toBeTruthy();
+    expect(submittedBody).toEqual(target === 'existing' ? { personId: 'trader-existing' } : { name: 'Created from wallet' });
+    expect(fetcher).toHaveBeenCalledWith('/backend/api/v1/watchlist/wallets/standalone-to-convert/assign-trader', expect.objectContaining({
+      method: 'POST', headers: expect.objectContaining({ 'x-csrf-token': 'csrf' }),
+    }));
+    expect(screen.queryByText('No standalone wallets saved yet.')).toBeTruthy();
+  });
   it.each(['coin', 'trader'] as const)('links a blocked %s deletion to Alerts with its filter selected', async (kind) => {
     const id = '00000000-0000-4000-8000-000000000001';
     const href = `/alerts?${kind === 'coin' ? 'coinId' : 'traderId'}=${id}`;
@@ -59,7 +99,7 @@ describe('WatchlistCatalog', () => {
     const coin = { id: 'coin-pump', network: 'solana', address: '11111111111111111111111111111111', alias: null, metadataName: 'Pump', metadataSymbol: 'PUMP', metadataStatus: 'resolved', metadataImageUrl: 'https://example.test/pump.png' };
     const fetcher = installFetch({ people: [], wallets: [], coins: [coin], legacyWallets: [], existingEntries: [] });
     const { container } = render(<WatchlistCatalog />);
-    await screen.findByText('Pump');
+    await screen.findByText('PUMP');
     expect(container.querySelector('.coin-icon img')?.getAttribute('src')).toBe('https://example.test/pump.png');
     expect(screen.queryByRole('button', { name: 'Refresh coin data' })).toBeNull();
     expect(fetcher).toHaveBeenCalledTimes(1);
@@ -164,11 +204,12 @@ describe('WatchlistCatalog', () => {
 
     expect(await screen.findByRole('heading', { name: 'Coins' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Coins/ }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByText('My SOL')).toBeTruthy();
     expect(screen.getByText('SOL')).toBeTruthy();
+    expect(screen.queryByText('My SOL')).toBeNull();
+    expect(screen.queryByText('Wrapped SOL')).toBeNull();
     expect(screen.getByText('So11111111111111111111111111111111111111112')).toBeTruthy();
     expect(screen.queryByText('Token metadata resolved')).toBeNull();
-    const coinCard = screen.getByText('My SOL').closest('article');
+    const coinCard = screen.getByText('SOL').closest('article');
     expect(coinCard?.querySelector('.watchlist-coin-chain svg')).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Traders/ }));
     expect(screen.getByRole('heading', { name: 'Traders' })).toBeTruthy();
@@ -256,7 +297,7 @@ describe('WatchlistCatalog', () => {
     fireEvent.change(await screen.findByRole('searchbox', { name: 'Search coins by name' }), {
       target: { value: 'copper' },
     });
-    expect(screen.getByText('Copper')).toBeTruthy();
+    expect(screen.getByText('COP')).toBeTruthy();
     expect(screen.queryByText('Silver')).toBeNull();
     fireEvent.change(screen.getByRole('combobox', { name: 'Filter coins by chain' }), {
       target: { value: 'robinhood' },
@@ -357,7 +398,7 @@ describe('WatchlistCatalog', () => {
     expect(changes[2]).toMatchObject({ url: '/backend/api/v1/watchlist/wallets/trader-wallet-1', method: 'DELETE' });
 
     fireEvent.click(screen.getByRole('button', { name: /Coins/ }));
-    const coinCard = screen.getByText('My SOL').closest('article')!;
+    const coinCard = screen.getByText('SOL').closest('article')!;
     fireEvent.click(within(coinCard).getByRole('button', { name: 'Delete coin' }));
     fireEvent.click(within(screen.getByRole('group', { name: 'Confirm delete coin' })).getByRole('button', { name: 'Confirm delete' }));
     await screen.findByText('Coin removed from your watchlist.');

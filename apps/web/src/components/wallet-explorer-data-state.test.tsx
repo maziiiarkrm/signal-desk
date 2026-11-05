@@ -10,6 +10,26 @@ afterEach(() => {
 });
 
 describe('WalletExplorerDataState', () => {
+  it('shows only the five highest-value holdings and five newest transactions with returned-result counts', () => {
+    const holdings = Array.from({ length: 7 }, (_, index) => ({
+      address: `Token${index}111111111111111111111111111111111111`, symbol: `T${index}`,
+      quantity: String(index + 1), decimals: 0, usdPrice: 1, usdValue: (index + 1) * 10,
+      priceSource: null, priceObservedAt: null,
+    }));
+    const activity = Array.from({ length: 8 }, (_, index) => ({ signature: `signature-${index}`, observedAt: null, successful: true }));
+    const { container } = render(<WalletExplorerDataState state={{ status: 'ready', payload: { data: {
+      network: 'solana', address: '11111111111111111111111111111111', provider: 'solana-public-rpc', status: 'available', observedAt: new Date().toISOString(),
+      nativeBalance: null, tokenHoldings: holdings, valuation: { status: 'partial', totalUsdValue: 280, pricedAssetCount: 8, unpricedAssetCount: 0, tokenBalancesComplete: true, checkedAt: new Date().toISOString() },
+      recentActivity: activity, capabilities: { nativeBalance: 'supported', tokenHoldings: 'supported', recentActivity: 'supported', swapClassification: 'unsupported' }, errorCode: null, message: 'Public chain data.',
+    } } }} />);
+    const visibleHoldingLabels = [...container.querySelectorAll('.wallet-holding-identity b')].map((element) => element.textContent);
+    expect(visibleHoldingLabels).toEqual(['T6', 'T5', 'T4', 'T3', 'T2']);
+    const visibleSignatures = [...container.querySelectorAll('.wallet-explorer-section:last-of-type li code')].map((element) => element.textContent);
+    expect(visibleSignatures).toEqual(['signature-0', 'signature-1', 'signature-2', 'signature-3', 'signature-4']);
+    expect(screen.getByText(/5 highest-value holdings of 7 returned · 2 more not shown/)).toBeTruthy();
+    expect(screen.getByText(/5 newest of 8 transactions returned · 3 more not shown/)).toBeTruthy();
+  });
+
   it('renders Solana balances, token accounts, signatures, and partial swap coverage', () => {
     render(
       <WalletExplorerDataState

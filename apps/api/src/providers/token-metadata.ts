@@ -42,14 +42,15 @@ export class TokenMetadataResolver {
   async resolve(
     network: WatchlistNetwork,
     address: string,
-    options: { refresh?: boolean } = {},
+    options: { refresh?: boolean; includePumpFomo?: boolean } = {},
   ): Promise<TokenMetadataResult> {
-    const key = `${network}:${address}`;
+    const includePumpFomo = options.includePumpFomo !== false;
+    const key = `${network}:${address}:${includePumpFomo ? 'provider' : 'rpc-only'}`;
     const saved = this.cache.get(key);
     if (!options.refresh && saved && saved.expiresAt > Date.now()) return saved.result;
     const pending = this.inFlight.get(key);
     if (pending) return pending;
-    const request = this.resolveUncached(network, address).then((result) => {
+    const request = this.resolveUncached(network, address, includePumpFomo).then((result) => {
       if (this.cache.size >= 5_000) this.cache.delete(this.cache.keys().next().value!);
       this.cache.set(key, { result, expiresAt: Date.now() + (result.status === 'resolved' ? 600_000 : 60_000) });
       return result;
@@ -58,9 +59,9 @@ export class TokenMetadataResolver {
     return request;
   }
 
-  private async resolveUncached(network: WatchlistNetwork, address: string): Promise<TokenMetadataResult> {
+  private async resolveUncached(network: WatchlistNetwork, address: string, includePumpFomo: boolean): Promise<TokenMetadataResult> {
     let coin: Awaited<ReturnType<typeof getPumpFomoCoin>> = null;
-    if (network === 'solana' && isPumpFomoConfigured()) {
+    if (includePumpFomo && network === 'solana' && isPumpFomoConfigured()) {
       try { coin = await getPumpFomoCoin(address, this.fetcher); }
       catch { /* Optional logo enrichment must not prevent RPC lookup or saving. */ }
       if (coin?.name && coin.symbol)

@@ -113,6 +113,7 @@ describe('ComboWatchlists', () => {
     expect(screen.getByRole('button', { name: 'Expand alert Coin one other alert' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Expand alert Coin two Ada alert' })).toBeNull();
     expect((screen.getByRole('combobox', { name: 'Filter alerts by coin' }) as HTMLSelectElement).value).toBe('coin-1');
+    expect(document.querySelectorAll('.saved-alert-filter-chevron')).toHaveLength(2);
     fireEvent.change(screen.getByRole('combobox', { name: 'Filter alerts by Trader' }), { target: { value: 'person-1' } });
     expect(screen.queryByRole('button', { name: 'Expand alert Coin one other alert' })).toBeNull();
     expect(screen.getByText('1 of 3 saved alerts shown')).toBeTruthy();

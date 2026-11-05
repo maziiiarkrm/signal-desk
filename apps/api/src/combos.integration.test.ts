@@ -141,6 +141,13 @@ describeDatabase('combo watchlist PostgreSQL/API integration', () => {
     });
     expect(created.statusCode).toBe(201);
     const comboId = created.json().data.id as string;
+    const protectedConvert = await app.inject({
+      method: 'POST', url: `/api/v1/watchlist/wallets/${standaloneWalletId}/assign-trader`,
+      headers: headers(userA), payload: { personId },
+    });
+    expect(protectedConvert.statusCode).toBe(409);
+    expect(protectedConvert.json().error.code).toBe('COMBO_HOLDER_OVERLAP');
+    expect(await db.watchlistWallet.findUnique({ where: { id: standaloneWalletId } })).toMatchObject({ personId: null });
     expect(created.json().data).toMatchObject({
       enabled: true,
       isActive: false,

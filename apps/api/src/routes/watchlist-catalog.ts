@@ -663,6 +663,106 @@ export function registerWatchlistCatalogRoutes(
     },
   );
 
+  app.post<{ Params: { walletId: string } }>(
+    '/api/v1/watchlist/wallets/:walletId/assign-trader',
+    async (request, reply) => {
+      const user = await requireUser(request, reply, prisma, true);
+      if (!user) return;
+      const walletId = personIdSchema.parse(request.params.walletId);
+      const input = z.union([
+        z.object({ personId: personIdSchema }).strict(),
+        z.object({ name: displayNameSchema }).strict(),
+      ]).parse(request.body);
+
+      try {
+        const result = await prisma.$transaction(async (transaction) => {
+          let person;
+          if ('personId' in input) {
+            await transaction.$queryRaw`
+              SELECT "id" FROM "WatchlistPerson"
+              WHERE "id" = ${input.personId}::uuid AND "workspaceId" = ${user.workspace.id}::uuid
+              FOR UPDATE
+            `;
+            person = await transaction.watchlistPerson.findFirst({
+              where: { id: input.personId, workspaceId: user.workspace.id },
+            });
+            if (!person) return { kind: 'not-found' as const };
+          } else {
+            const name = input.name.trim();
+            person = await transaction.watchlistPerson.create({
+              data: {
+                userId: user.id, workspaceId: user.workspace.id, name,
+                normalizedName: name.toLowerCase(), source: 'manual',
+              },
+            });
+          }
+          const removeUncommittedPerson = async () => {
+            if ('name' in input)
+              await transaction.watchlistPerson.delete({ where: { id: person.id } });
+          };
+
+          await transaction.$queryRaw`
+            SELECT "id" FROM "WatchlistWallet"
+            WHERE "id" = ${walletId}::uuid AND "workspaceId" = ${user.workspace.id}::uuid
+            FOR UPDATE
+          `;
+          const wallet = await transaction.watchlistWallet.findFirst({
+            where: { id: walletId, workspaceId: user.workspace.id },
+          });
+          if (!wallet) {
+            await removeUncommittedPerson();
+            return { kind: 'not-found' as const };
+          }
+          if (wallet.personId) {
+            const owner = await transaction.watchlistPerson.findFirst({
+              where: { id: wallet.personId, workspaceId: user.workspace.id },
+              select: { id: true, name: true, source: true },
+            });
+            await removeUncommittedPerson();
+            return { kind: 'already-assigned' as const, owner };
+          }
+
+          const overlap = await transaction.comboPersonMember.findFirst({
+            where: {
+              workspaceId: user.workspace.id, personId: person.id,
+              combo: { wallets: { some: { walletId } } },
+            },
+            select: { comboId: true },
+          });
+          if (overlap) {
+            await removeUncommittedPerson();
+            return { kind: 'alert-overlap' as const };
+          }
+
+          const updatedWallet = await transaction.watchlistWallet.update({
+            where: { id: walletId },
+            data: { personId: person.id, label: null },
+          });
+          const updatedPerson = await transaction.watchlistPerson.findUniqueOrThrow({
+            where: { id: person.id }, include: { wallets: true },
+          });
+          return { kind: 'updated' as const, person: updatedPerson, wallet: updatedWallet };
+        });
+        if (result.kind === 'not-found') return sendNotFound(reply, request.id);
+        if (result.kind === 'already-assigned') return reply.status(409).send({ error: {
+          code: 'WALLET_ASSIGNED_TO_TRADER',
+          message: result.owner ? `This wallet already belongs to “${result.owner.name}”. Detach or delete it from that Trader before assigning it elsewhere.` : 'This wallet is already linked to another Trader.',
+          requestId: request.id,
+        } });
+        if (result.kind === 'alert-overlap') return reply.status(409).send({ error: {
+          code: 'COMBO_HOLDER_OVERLAP',
+          message: 'This wallet and Trader are already selected together in a saved alert. Edit that alert before assigning the wallet.',
+          requestId: request.id,
+        } });
+        await invalidatePersonCombos(prisma, user.workspace.id, result.person.id);
+        return reply.status(200).send({ data: { person: result.person, wallet: result.wallet } });
+      } catch (error) {
+        if (isUniqueConstraintError(error)) return sendConflict(reply, request.id, 'A Trader with that name and source already exists, or the wallet has already been assigned.');
+        throw error;
+      }
+    },
+  );
+
   app.delete<{ Params: { walletId: string } }>(
     '/api/v1/watchlist/wallets/:walletId',
     async (request, reply) => {
