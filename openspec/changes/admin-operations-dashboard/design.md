@@ -23,10 +23,10 @@ There is no admin role, billing integration, subscription table, payment history
 
 ### Admin identity and authorization
 
-- Add server-only `ADMIN_USER_IDS`, a comma-separated allowlist of existing SignalDesk user UUIDs, to the API configuration. The application does not infer admin status from an email domain, X username, query parameter, client flag, or possession of the general API bearer token.
-- Resolve the current user through the existing session and `requireUser`; admin handlers then require the session user's UUID to match the allowlist. Missing/malformed allowlist configuration fails closed. Authenticated non-admins receive a non-disclosing not-found response; unauthenticated requests retain the standard authentication response.
+- Add server-only `ADMIN_USER_IDS` for SignalDesk UUIDs, `ADMIN_X_USER_IDS` for immutable numeric X OAuth IDs, and `ADMIN_X_USERNAMES` for explicitly allowlisted X usernames to the API configuration. Username matching uses the username on the authenticated session's linked X OAuth account, never a browser-supplied value. Since handles can change or be reassigned, numeric X IDs are the safer option when that risk matters. The application never infers admin status from an unconfigured username, email domain, query parameter, client flag, or possession of the general API bearer token.
+- Resolve the current user through the existing session and `requireUser`; admin handlers authorize an explicit UUID, linked X ID, or linked X username match. Each allowlist parser fails closed on malformed entries; if none contains a valid identity, access is denied. Authenticated non-admins receive a non-disclosing not-found response; unauthenticated requests retain the standard authentication response.
 - The `/admin` page is omitted from all navigation, marketing links, sitemap, and search indexing. Direct URL access still invokes the same server-side authorization; hiding the page is not treated as protection.
-- Bootstrap instructions use the current user's ID from authenticated `GET /api/v1/auth/me`, then configure that UUID on the API service in Railway. No database role column or migration is needed for the first admin.
+- Bootstrap instructions use authenticated `GET /api/v1/auth/me` to verify the username and configure `ADMIN_X_USERNAMES`, or to retrieve the stable X ID for `ADMIN_X_USER_IDS`. The authenticated user's SignalDesk UUID remains available for non-X accounts. No database role column or migration is needed for the first admin.
 
 **Alternative considered:** adding `User.isAdmin` and managing roles in the database. Rejected for the initial single-owner console: it requires a privileged bootstrap/migration path and is harder to provision safely than deployment-controlled allowlisting. A future multi-operator system can replace the allowlist with audited database roles.
 
@@ -42,9 +42,10 @@ There is no admin role, billing integration, subscription table, payment history
 ### Dashboard information architecture
 
 - Use top-level sections/cards for **Business**, **Accounts**, and **Operations** at `/admin`.
+- Lead Operations with founder-relevant saved-resource, alert-rule adoption, and notification-queue health metrics; keep provider/sync/ingestion detail available under a collapsible technical-diagnostics section.
 - Business overview includes total accounts/workspaces; signup counts for selectable 24-hour, 7-day, and 30-day UTC windows; X-linked accounts; verified notification email; Telegram-linked workspaces; watched coins, Traders, and standalone wallets; saved/enabled/active alerts; and watchlist/alert adoption rates with documented denominators.
-- Accounts is a bounded, cursor-paginated directory searchable by account UUID or X username. Show account/workspace creation dates, X display identity, email-verification and Telegram-linked booleans, and per-account resource/alert counts. Mask contact email if shown; do not display internal X-auth placeholder addresses.
-- Operations includes provider-configuration status (not secrets), latest worker health when reachable, sync-run status/records/error codes, ingestion volumes and processing errors by provider/type/data mode, and outbox counts by channel/status plus recent error-code counts and oldest pending age. Do not return payload bodies or recipient addresses.
+- Accounts is a bounded, cursor-paginated directory searchable by account UUID or X username. Show X username/display identity, masked verified contact email (full address on hover), Telegram username/link status, account creation dates, and per-account resource/alert counts. Do not display internal X-auth placeholder addresses.
+- Operations leads with total saved coins/Traders, saved/enabled/matching alert rules, accounts with multiple saved rules, current outbox queue status, last outbox update/attempt, and a stale-queue warning. It also includes provider-configuration status (not secrets), latest worker health when reachable, sync-run status/records/error codes, ingestion volumes and processing errors by provider/type/data mode, and bounded outbox/attempt diagnostics. A due pending item overdue by 15 minutes or a processing item without an update for 15 minutes is a warning; no queue activity is distinct from a stale active queue. Do not return payload bodies or recipient addresses.
 - Each metric has a label/help note naming its table/source and time window. Unknown, unavailable, and zero are distinct states.
 - Explicitly show that revenue, plan/billing, true active-user metrics, and provider spend are not tracked yet.
 
@@ -53,7 +54,7 @@ There is no admin role, billing integration, subscription table, payment history
 ### Privacy, observability, and data minimization
 
 - Access attempts to admin endpoints are logged with request ID, allow/deny outcome, and administrator user UUID; never log session cookies, API tokens, contact email values, wallet addresses, or query/body payloads.
-- Outbox/ingestion operational views may include status, counts, timestamps, provider/type, retry counts, and bounded error codes only. Exclude JSON payloads, email recipient, email body/verification code, Telegram IDs/chat IDs, API keys, and wallet addresses.
+- Outbox/ingestion operational views may include status, counts, timestamps, provider/type, retry counts, and bounded error codes only. The authorized account directory may include a notification email for hover disclosure, masked by default and never showing internal X placeholders. Exclude raw outbox recipients, email bodies/verification codes, Telegram IDs/chat IDs, API keys, and wallet addresses.
 - Signup cohorts use `User.createdAt`; workspace notification verification and Telegram linkage use persisted booleans/timestamps. Do not label `Workspace.updatedAt` or stale session fields as last user activity.
 - Admin summary aggregates are global by design; customer-facing APIs and UI remain workspace-scoped and unchanged.
 

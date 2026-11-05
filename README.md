@@ -33,6 +33,7 @@ transactions.
 - [Development](#development)
 - [Privacy and limitations](#privacy-and-limitations)
 - [Documentation](#documentation)
+- [Admin dashboard](./documents/ADMIN_DASHBOARD.md)
 
 ## Quick start
 
@@ -108,6 +109,7 @@ affected services after changing environment variables.
 | Evaluate holding-based alerts | `CHAIN_MONITORING_ENABLED=true` | Worker polling; default interval is one minute. |
 | Stream Pump.fun activity | `PUMPDEV_STREAM_ENABLED=true`, optional `PUMPDEV_API_KEY` | Separate from Trader search; subscription quotas apply. |
 | Deliver notifications | `ALERT_DELIVERY_ENABLED=true` plus sender/bot settings | Requires channel setup and verification/linking. |
+| Private operator dashboard | `ADMIN_X_USERNAMES`, `ADMIN_X_USER_IDS`, or `ADMIN_USER_IDS`, API only | Comma-separated X usernames, stable X IDs, or SignalDesk UUIDs; see [admin dashboard setup](./documents/ADMIN_DASHBOARD.md). |
 
 ### X sign-in
 
