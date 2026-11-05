@@ -77,11 +77,23 @@ The system SHALL summarize existing provider configuration (without credential v
 - **THEN** the dashboard summarizes safe error codes and counts without returning raw error payloads or recipient data
 
 ### Requirement: Operations highlights founder-relevant adoption and delivery health
-The system SHALL show current saved coin and Trader totals, saved/enabled/matching alert-rule totals, the number of accounts with more than one saved alert rule, current pending/processing/blocked delivery counts, last outbox activity, last delivery-attempt time, and oldest pending age. If a pending item has been due for 15 minutes or a processing item has not updated for 15 minutes, the dashboard SHALL display an actionable warning. It SHALL distinguish no recorded queue activity from a stale non-empty queue and keep detailed provider/sync/ingestion diagnostics secondary.
+The system SHALL show current saved coin and Trader totals, saved/enabled/matching alert-rule totals, the number of accounts with more than one saved alert rule, bounded growth trends compared with the previous equal-length UTC window, signup-cohort setup milestones, per-channel delivery attempt reliability, current pending/processing/blocked delivery counts, last outbox activity, last delivery-attempt time, and oldest pending age. The setup milestones SHALL be labeled as current persisted setup, not retention or time-to-conversion. Delivery success rate SHALL define its denominator. If a pending item has been due for 15 minutes or a processing item has not updated for 15 minutes, the dashboard SHALL display an actionable warning. It SHALL distinguish no recorded queue activity from a stale non-empty queue and keep detailed provider/sync/ingestion diagnostics secondary.
 
 #### Scenario: Administrator reviews founder metrics
 - **WHEN** an allowlisted administrator opens Operations
 - **THEN** the section shows persisted saved-resource and alert adoption counts, including accounts with multiple saved rules, without presenting them as revenue, activity, or grant outcomes
+
+#### Scenario: Administrator compares growth periods
+- **WHEN** the administrator selects a reporting window
+- **THEN** the dashboard shows UTC-bucketed signup, saved-resource, alert-rule, and delivered-attempt trends compared with the preceding equal-length period, using explicit zero buckets and persisted event definitions
+
+#### Scenario: Administrator reviews signup setup milestones
+- **WHEN** the administrator views the setup funnel
+- **THEN** it counts signups in the selected window that currently have a saved resource, an alert rule, or a configured delivery channel, and labels these as setup milestones rather than retention or time-to-conversion
+
+#### Scenario: Administrator reviews delivery reliability by channel
+- **WHEN** the administrator views delivery outcomes for a reporting window
+- **THEN** the dashboard shows delivered, failed, blocked, and in-progress attempts per channel and defines the delivered-rate denominator
 
 #### Scenario: Delivery queue has a stale pending or processing item
 - **WHEN** the oldest pending or processing outbox item is at least 15 minutes old

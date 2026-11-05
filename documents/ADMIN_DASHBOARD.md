@@ -63,7 +63,11 @@ The dashboard has three sections:
   verification, and resource/alert counts are included. Email is masked in the
   table; hover over a verified address to reveal its full value.
 - **Operations** — founder metrics for saved coins/Traders, alert rules, and
-  accounts with multiple rules; current delivery queue status; last outbox
+  accounts with multiple rules; UTC growth trends compared with the prior
+  equal-length window; setup milestones for the selected signup cohort; and
+  email/Telegram delivery outcomes. The completion rate is delivered attempts
+  divided by delivered plus failed attempts; blocked and in-progress attempts
+  are shown separately. It also shows current delivery queue status; last outbox
   update/attempt; and sync, ingestion, and provider diagnostics. A due pending
   delivery overdue by 15 minutes or a processing delivery with no update for
   15 minutes triggers a red warning. Old last

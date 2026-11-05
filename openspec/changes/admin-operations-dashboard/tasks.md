@@ -24,6 +24,8 @@
 - [x] 3.4 Add tests for empty, unavailable, and populated operations metrics plus worker-health timeout/error paths.
 - [x] 3.5 Add founder-focused totals for saved resources, alert rules, and accounts with multiple rules.
 - [x] 3.6 Show latest outbox activity/attempt and current queue status with a tested stale-queue warning.
+- [x] 3.7 Add UTC growth trends with prior-period comparisons and signup-cohort setup milestones.
+- [x] 3.8 Add delivery attempt reliability metrics by notification channel with documented denominators.
 
 ## 4. Unlinked admin dashboard UI
 

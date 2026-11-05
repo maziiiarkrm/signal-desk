@@ -33,6 +33,44 @@ function pendingAge(value: unknown) {
   if (value < 86_400) return `${Math.floor(value / 3600)}h`;
   return `${Math.floor(value / 86_400)}d`;
 }
+function percent(numerator: number, denominator: number) { return denominator ? `${Math.round(numerator / denominator * 100)}%` : '—'; }
+function trendBuckets(value: unknown, windowStart: unknown, generatedAt: unknown, unit: unknown) {
+  if (typeof windowStart !== 'string' || typeof generatedAt !== 'string') return [];
+  const step: 'hour' | 'day' = unit === 'hour' ? 'hour' : 'day';
+  const values = new Map(list(value).map((point) => [text(point.bucket), numberAt(point, 'count')]));
+  const cursor = new Date(windowStart);
+  const end = new Date(generatedAt);
+  if (step === 'hour') cursor.setUTCMinutes(0, 0, 0);
+  else cursor.setUTCHours(0, 0, 0, 0);
+  const endBucket = new Date(end);
+  if (step === 'hour') endBucket.setUTCMinutes(0, 0, 0);
+  else endBucket.setUTCHours(0, 0, 0, 0);
+  const points: Array<{ bucket: string; count: number }> = [];
+  while (cursor <= endBucket && points.length < 32) {
+    const key = cursor.toISOString();
+    points.push({ bucket: key, count: values.get(key) ?? 0 });
+    if (step === 'hour') cursor.setUTCHours(cursor.getUTCHours() + 1);
+    else cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return points;
+}
+
+function channelReliability(rows: unknown, channel: 'email' | 'telegram') {
+  const matches = list(rows).filter((row) => row.channel === channel);
+  const count = (status: string) => matches.filter((row) => row.status === status).reduce((sum, row) => sum + numberAt(row, 'count'), 0);
+  const delivered = count('delivered');
+  const failed = count('retryable_failure') + count('permanent_failure');
+  const completed = delivered + failed;
+  return { delivered, failed, blocked: count('blocked'), processing: count('processing'), rate: completed ? `${Math.round(delivered / completed * 100)}%` : '—' };
+}
+
+function TrendChart({ title, points, unit }: { title: string; points: Array<{ bucket: string; count: number }>; unit: unknown }) {
+  const maximum = Math.max(1, ...points.map((point) => point.count));
+  const labelEvery = Math.max(1, Math.ceil(points.length / 6));
+  return <article className="admin-trend-panel"><h4>{title}</h4>{points.length ? <div className="admin-trend-chart" role="img" aria-label={`${title} trend`}>
+    {points.map((point, index) => <div className="admin-trend-column" key={point.bucket} title={`${date(point.bucket)} · ${point.count}`}><span style={{ height: `${point.count ? Math.max(5, point.count / maximum * 100) : 0}%` }} />{index % labelEvery === 0 || index === points.length - 1 ? <small>{unit === 'hour' ? new Date(point.bucket).toLocaleTimeString(undefined, { hour: 'numeric', timeZone: 'UTC' }) : new Date(point.bucket).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric', timeZone: 'UTC' })}</small> : <small aria-hidden="true">&nbsp;</small>}</div>)}
+  </div> : <p className="admin-empty">No events in this window.</p>}</article>;
+}
 function errorMessage(payload: unknown, status: number) {
   if (status === 404) return 'Admin access is not available for this account.';
   const error = record(valueAt(payload, 'error'));
@@ -137,6 +175,12 @@ export default function AdminDashboard() {
   const workerData = record(valueAt(worker, 'data'));
   const workerQuotas = record(valueAt(workerData, 'pumpdevSubscriptions'));
   const founder = record(valueAt(operations, 'founder'));
+  const growth = record(valueAt(operations, 'growth'));
+  const growthCurrent = record(valueAt(growth, 'current'));
+  const growthPrevious = record(valueAt(growth, 'previous'));
+  const growthSeries = record(valueAt(growth, 'series'));
+  const signupFunnel = record(valueAt(operations, 'signupFunnel'));
+  const deliveryReliability = list(valueAt(founder, 'deliveryReliability'));
   const delivery = record(valueAt(operations, 'delivery'));
   const deliveryQueue = record(valueAt(delivery, 'queue'));
   const definitions = record(valueAt(operations, 'definitions'));
@@ -183,15 +227,22 @@ export default function AdminDashboard() {
     </section>}
 
     {!loading && !error && section === 'Operations' && operations && <section role="tabpanel" aria-label="Operations">
-      <SectionHeading title="Founder overview" description={`Adoption and alert setup across all accounts · signups and activity window: ${windowChoice} UTC`} />
+      <SectionHeading title="Founder overview" description={`Adoption, setup, and delivery · rolling ${windowChoice} UTC window; growth compares with the previous equal-length period`} />
       <div className="admin-metrics-grid">
-        <Metric label="Accounts" value={numberAt(accountsMetric, 'total')} note={`${numberAt(accountsMetric, 'signups')} new in this window`} />
-        <Metric label="Saved coins" value={numberAt(resources, 'watchedCoins')} note="Total WatchedCoin entries" />
-        <Metric label="Saved Traders" value={numberAt(resources, 'traders')} note="Total WatchlistPerson entries" />
+        <Metric label="Accounts" value={numberAt(accountsMetric, 'total')} note={`${numberAt(growthCurrent, 'signups')} new · ${numberAt(growthPrevious, 'signups')} previous window`} />
+        <Metric label="Saved coins" value={numberAt(resources, 'watchedCoins')} note={`${numberAt(growthCurrent, 'coins')} added · ${numberAt(growthPrevious, 'coins')} previous window`} />
+        <Metric label="Saved Traders" value={numberAt(resources, 'traders')} note={`${numberAt(growthCurrent, 'traders')} added · ${numberAt(growthPrevious, 'traders')} previous window`} />
         <Metric label="Alert rules · saved / enabled / matching" value={`${numberAt(alerts, 'saved')} / ${numberAt(alerts, 'enabled')} / ${numberAt(alerts, 'active')}`} note="Matching means currently qualifies; not active users" />
         <Metric label="Accounts with alert rules" value={numberAt(founder, 'accountsWithAlertRules')} note="Distinct accounts with at least one saved rule" />
         <Metric label="Accounts with 2+ rules" value={numberAt(founder, 'accountsWithMultipleAlertRules')} note="Distinct accounts with more than one saved rule" />
+        <Metric label="Successful deliveries" value={numberAt(growthCurrent, 'delivered')} note={`${numberAt(growthPrevious, 'delivered')} previous window · delivered attempts`} />
       </div>
+
+      <div className="admin-panel admin-growth-panel"><h3>Growth trends</h3><p>Persisted additions and successful deliveries by UTC {text(valueAt(growth, 'unit'))}. Empty buckets are zero; these are event counts, not unique users.</p><div className="admin-growth-grid">{[['Signups', 'signups'], ['Coins added', 'coins'], ['Traders added', 'traders'], ['Alert rules created', 'alertRules'], ['Deliveries succeeded', 'delivered']].map(([title, metric]) => <TrendChart key={metric} title={String(title)} points={trendBuckets(valueAt(growthSeries, String(metric)), valueAt(operations, 'windowStart'), valueAt(operations, 'generatedAt'), valueAt(growth, 'unit'))} unit={valueAt(growth, 'unit')} />)}</div></div>
+
+      <div className="admin-panel admin-funnel"><h3>Signup setup milestones</h3><p>Current setup status for accounts created in this window—not retention, activity, or time-to-conversion.</p><div className="admin-adoption-grid">{[['Signed up', signupFunnel.signups], ['Saved a resource', signupFunnel.withSavedResource], ['Created an alert rule', signupFunnel.withAlertRule], ['Set up delivery', signupFunnel.withDeliveryChannel]].map(([label, value]) => { const total = numberAt(signupFunnel, 'signups'); const count = typeof value === 'number' ? value : 0; return <div key={String(label)}><span>{String(label)}</span><strong>{count}</strong><small>{percent(count, total)} of {total} signups</small></div>; })}</div><small className="admin-definition">{text(valueAt(signupFunnel, 'definition'))}</small></div>
+
+      <div className="admin-panel admin-reliability"><h3>Delivery reliability</h3><p>Attempt outcomes by channel in this window. Completion rate = delivered / (delivered + failed); blocked and in-progress attempts are separate.</p><div className="admin-reliability-grid">{(['email', 'telegram'] as const).map((channel) => { const stats = channelReliability(deliveryReliability, channel); return <div key={channel}><span>{channel}</span><strong>{stats.rate}</strong><small>{stats.delivered} delivered · {stats.failed} failed</small><small>{stats.blocked} blocked · {stats.processing} processing</small></div>; })}</div></div>
 
       <div className={`admin-delivery-health${valueAt(deliveryQueue, 'stale') === true ? ' is-stale' : numberAt(deliveryQueue, 'blockedCount') > 0 ? ' has-blocked' : ''}`}>
         <div className="admin-delivery-heading"><div><h3>Notification delivery</h3><p>Current queue status, independent of the selected reporting window</p></div><strong>{valueAt(deliveryQueue, 'stale') === true ? 'Attention needed' : numberAt(deliveryQueue, 'blockedCount') > 0 ? 'Blocked items' : 'Queue status'}</strong></div>

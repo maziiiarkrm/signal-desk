@@ -16,7 +16,7 @@ function mockDatabase(userId = adminId, xUserId: string | null = null, username 
   }));
   const model = () => ({ count, groupBy, findMany, findUnique, findFirst: vi.fn(async () => null), aggregate: vi.fn(async () => ({ _max: { updatedAt: null, startedAt: null } })) });
   const prisma = {
-    userSession: { findUnique }, user: model(), workspace: model(), xOAuthAccount: model(), telegramAccount: model(), watchedCoin: model(), watchlistPerson: model(), watchlistWallet: model(), comboWatchlist: model(), alert: model(), alertPreference: model(), providerSyncRun: model(), providerSyncState: model(), ingestionEvent: model(), deliveryOutbox: model(), deliveryAttempt: model(), $queryRaw: vi.fn(async () => [{ count: 0n }]),
+    userSession: { findUnique }, user: model(), workspace: model(), xOAuthAccount: model(), telegramAccount: model(), watchedCoin: model(), watchlistPerson: model(), watchlistWallet: model(), comboWatchlist: model(), alert: model(), alertPreference: model(), providerSyncRun: model(), providerSyncState: model(), ingestionEvent: model(), deliveryOutbox: model(), deliveryAttempt: model(), $queryRaw: vi.fn(async () => []),
   };
   return { prisma, count, findUnique };
 }
