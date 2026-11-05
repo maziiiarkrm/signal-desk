@@ -125,9 +125,11 @@ a selected coin.
 | `HELIUS_API_KEY` | Add Solana market metadata and parsed swap data. |
 | `BITQUERY_API_TOKEN` | Add supported indexed trade data. |
 
-MVP worker balance monitoring can use public RPC endpoints. These can
-rate-limit or become unavailable; use dedicated endpoints for production.
-The token metadata resolver does not use public RPC fallbacks in production.
+MVP worker balance monitoring and the production Wallet Explorer can use
+public RPC endpoints. These can rate-limit or become unavailable. Configure
+`SOLANA_RPC_URL` and `ROBINHOOD_RPC_URL` (or `HELIUS_API_KEY` for the Solana
+Explorer) for dedicated endpoints when needed. A public Robinhood RPC reports
+native balance; arbitrary ERC-20 enumeration still requires an indexed endpoint.
 
 ### Wallet Explorer behavior
 

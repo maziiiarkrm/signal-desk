@@ -201,25 +201,51 @@ describe('direct public chain wallet explorer', () => {
     });
   });
 
-  it('does not silently use rate-limited RPC defaults in production', async () => {
+  it('uses the public Solana RPC in production when no paid endpoint is configured', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('SOLANA_RPC_URL', '');
     vi.stubEnv('HELIUS_API_KEY', '');
-    const fetcher = vi.fn() as unknown as typeof fetch;
+    const fetcher = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      if (url === 'https://api.coinbase.com/v2/prices/SOL-USD/spot')
+        return Response.json({ data: { amount: '100', base: 'SOL', currency: 'USD' } });
+      const body = JSON.parse(String(init?.body)) as { method: string; params: unknown[] };
+      expect(url).toBe('https://api.mainnet-beta.solana.com');
+      if (body.method === 'getBalance') return rpc({ value: 1_000_000_000 });
+      if (body.method === 'getTokenAccountsByOwner') return rpc({ value: [] });
+      if (body.method === 'getSignaturesForAddress') return rpc([]);
+      throw new Error(`Unexpected method ${body.method}`);
+    }) as unknown as typeof fetch;
 
     const result = await new ChainWalletExplorer(fetcher).inspect(
       'solana',
       solanaAddress,
     );
 
+    expect(result).toMatchObject({ provider: 'solana-public-rpc', status: 'available', nativeBalance: { quantity: '1', symbol: 'SOL' }, capabilities: { nativeBalance: 'supported', tokenHoldings: 'supported', recentActivity: 'supported' } });
+    expect(fetcher).toHaveBeenCalled();
+  });
+
+  it('uses the public Robinhood Chain RPC in production and reports indexed balances as unsupported', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('ROBINHOOD_RPC_URL', '');
+    const fetcher = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      if (url === 'https://api.coinbase.com/v2/prices/ETH-USD/spot')
+        return Response.json({ data: { amount: '2000', base: 'ETH', currency: 'USD' } });
+      expect(url).toBe('https://rpc.mainnet.chain.robinhood.com');
+      const body = JSON.parse(String(init?.body)) as { method: string };
+      if (body.method === 'eth_chainId') return rpc('0x1237');
+      if (body.method === 'eth_getBalance') return rpc('0xde0b6b3a7640000');
+      if (body.method === 'alchemy_getTokenBalances') throw new Error('unsupported method');
+      throw new Error(`Unexpected method ${body.method}`);
+    }) as unknown as typeof fetch;
+
+    const result = await new ChainWalletExplorer(fetcher).inspect('robinhood', evmAddress);
     expect(result).toMatchObject({
-      status: 'unconfigured',
-      capabilities: {
-        nativeBalance: 'unconfigured',
-        tokenHoldings: 'unconfigured',
-        recentActivity: 'unconfigured',
-      },
+      provider: 'robinhood-public-rpc', status: 'partial',
+      nativeBalance: { quantity: '1', symbol: 'ETH', usdPrice: 2_000 },
+      capabilities: { nativeBalance: 'supported', tokenHoldings: 'unsupported', recentActivity: 'unsupported' },
     });
-    expect(fetcher).not.toHaveBeenCalled();
   });
 });

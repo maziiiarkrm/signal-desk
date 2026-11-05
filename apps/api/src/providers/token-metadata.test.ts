@@ -226,17 +226,28 @@ describe('TokenMetadataResolver', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
-  it('reports unconfigured in production without an RPC endpoint', async () => {
+  it('uses the public Robinhood RPC for coin metadata in production when no override is configured', async () => {
     vi.stubEnv('NODE_ENV', 'production');
     delete process.env.ROBINHOOD_RPC_URL;
-    const fetcher = vi.fn() as unknown as typeof fetch;
+    const requests: string[] = [];
+    const fetcher = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
+      requests.push(String(input));
+      const body = JSON.parse(String(init?.body)) as { method: string; params: unknown[] };
+      expect(String(input)).toBe('https://rpc.mainnet.chain.robinhood.com');
+      if (body.method === 'eth_chainId') return jsonResponse('0x1237');
+      if (body.method === 'eth_call') {
+        const call = body.params[0] as { data: string };
+        return jsonResponse(call.data === '0x06fdde03' ? abiString('Public RH token') : abiString('PRH'));
+      }
+      throw new Error(`Unexpected method ${body.method}`);
+    }) as unknown as typeof fetch;
 
     const result = await new TokenMetadataResolver(fetcher).resolve(
       'robinhood',
       `0x${'ab'.repeat(20)}`,
     );
 
-    expect(result.status).toBe('unconfigured');
-    expect(fetcher).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ name: 'Public RH token', symbol: 'PRH', status: 'resolved', source: 'robinhood-erc20-rpc' });
+    expect(requests).toHaveLength(3);
   });
 });

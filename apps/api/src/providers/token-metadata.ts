@@ -126,7 +126,6 @@ export class TokenMetadataResolver {
     if (configured?.trim()) return configured.trim();
     if (network === 'solana' && process.env.HELIUS_API_KEY)
       return `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(process.env.HELIUS_API_KEY)}`;
-    if (process.env.NODE_ENV === 'production') return null;
     return DEVELOPMENT_RPC_URLS[network];
   }
 

@@ -213,7 +213,6 @@ function endpointFor(network: WatchlistNetwork) {
         url: `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(process.env.HELIUS_API_KEY)}`,
         provider: 'helius-rpc',
       };
-    if (process.env.NODE_ENV === 'production') return null;
     return {
       url: 'https://api.mainnet-beta.solana.com',
       provider: 'solana-public-rpc',
@@ -224,7 +223,6 @@ function endpointFor(network: WatchlistNetwork) {
       url: process.env.ROBINHOOD_RPC_URL.trim(),
       provider: 'configured-robinhood-rpc',
     };
-  if (process.env.NODE_ENV === 'production') return null;
   return {
     url: 'https://rpc.mainnet.chain.robinhood.com',
     provider: 'robinhood-public-rpc',
