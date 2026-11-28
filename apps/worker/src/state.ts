@@ -2,6 +2,7 @@ import type WebSocket from 'ws';
 
 export const workerState = {
   stopped: false,
+  traderOverlapStatus: process.env.CHAIN_MONITORING_ENABLED === 'true' ? 'starting' : 'disabled',
   currentSocket: undefined as WebSocket | undefined,
   streamStatus:
     process.env.FOMO_STREAM_ENABLED === 'true' ? 'starting' : 'disabled',

@@ -9,6 +9,7 @@ export function createWorkerApp(
     pumpdevSubscriptions?: { limit: number; wallets: number; tokens: number; omitted: number };
     pumpportal?: string;
     chainMonitoring?: string;
+    traderOverlap?: string;
     solana?: string;
     robinhood?: string;
     alertDelivery?: string;
