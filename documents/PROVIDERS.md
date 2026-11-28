@@ -169,6 +169,14 @@ submit a zero balance. Loss notifications are held until a rule's initial
 coverage is complete and its wallet observations are fresh. Positive holdings
 can qualify during the initial scan.
 
+Known permanent Solana history gaps (cleaned-up blocks, skipped/archive-missing
+slots, transaction history disabled by the node, or an unsupported transaction
+version) are recorded as unverified and skipped so other readable activity can
+be processed. A signature-page history error leaves that stream incomplete and
+is retried; transient errors such as an unhealthy node, unavailable recent
+block, rate limit, or unreachable archive fail the scan so its cursor is not
+accepted.
+
 Only SPL and Token-2022 fungible balances and ERC-20 balances are included;
 native SOL/ETH and NFTs are excluded. Robinhood has no general token-enumeration
 method in standard JSON-RPC, so the scanner discovers ERC-20 contracts from

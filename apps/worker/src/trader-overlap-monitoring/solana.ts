@@ -1,5 +1,5 @@
 import { normalizeWatchlistAddress, type OverlapActivity, type OverlapBalance, type WalletActivityBatch, type WalletScanInput } from '@cti/shared';
-import { list, record, rpc } from './rpc.js';
+import { JsonRpcError, list, record, rpc } from './rpc.js';
 
 const TOKEN_PROGRAMS = ['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'];
 const PLAIN_PROGRAMS = new Set([...TOKEN_PROGRAMS, '11111111111111111111111111111111', 'ComputeBudget111111111111111111111111111111', 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL', 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr']);
@@ -38,6 +38,11 @@ export function decodeSolanaActivity(raw: unknown, wallet: string, signature: st
 }
 
 interface Stream { head?: string; before?: string; stop?: string; pendingHead?: string; complete?: boolean }
+const PERMANENT_HISTORY_GAP_CODES = new Set([-32001, -32007, -32009, -32011, -32015]);
+function isPermanentHistoryGap(error: unknown): error is JsonRpcError {
+  return error instanceof JsonRpcError && PERMANENT_HISTORY_GAP_CODES.has(error.code);
+}
+
 export async function scanSolanaWallet(input: WalletScanInput, fetcher: typeof fetch = fetch): Promise<WalletActivityBatch> {
   const wallet = normalizeWatchlistAddress('solana', input.walletAddress);
   const url = process.env.SOLANA_RPC_URL?.trim() || 'https://api.mainnet-beta.solana.com';
@@ -67,7 +72,15 @@ export async function scanSolanaWallet(input: WalletScanInput, fetcher: typeof f
     const state = streams[address]!;
     if (state.before) allCaughtUp = false;
     if (state.complete) { state.stop = state.head; state.complete = false; }
-    const page = await rpc(url, 'getSignaturesForAddress', [address, { limit: 50, commitment: 'finalized', ...(state.before ? { before: state.before } : {}), ...(state.stop ? { until: state.stop } : {}) }], fetcher);
+    let page: unknown;
+    try {
+      page = await rpc(url, 'getSignaturesForAddress', [address, { limit: 50, commitment: 'finalized', ...(state.before ? { before: state.before } : {}), ...(state.stop ? { until: state.stop } : {}) }], fetcher);
+    } catch (error) {
+      if (!isPermanentHistoryGap(error)) throw error;
+      historyVerified = false;
+      allCaughtUp = false;
+      continue;
+    }
     if (!Array.isArray(page)) throw new Error('INVALID_SIGNATURE_PAGE');
     const rows = page.map(record);
     if (!state.before && rows.length) state.pendingHead = String(rows[0]!.signature);
@@ -81,17 +94,35 @@ export async function scanSolanaWallet(input: WalletScanInput, fetcher: typeof f
     }
   }
   const activities: OverlapActivity[] = [];
-  const blocks = new Map<number, string[]>();
+  const blocks = new Map<number, string[] | null>();
   for (const signature of signatures) {
-    const tx = await rpc(url, 'getTransaction', [signature, { encoding: 'jsonParsed', commitment: 'finalized', maxSupportedTransactionVersion: 0 }], fetcher);
+    let tx: unknown;
+    try {
+      tx = await rpc(url, 'getTransaction', [signature, { encoding: 'jsonParsed', commitment: 'finalized', maxSupportedTransactionVersion: 0 }], fetcher);
+    } catch (error) {
+      if (!isPermanentHistoryGap(error)) throw error;
+      historyVerified = false;
+      continue;
+    }
     if (tx === null) { historyVerified = false; continue; }
     const slot = Number(record(tx).slot);
     if (!blocks.has(slot)) {
-      const block = record(await rpc(url, 'getBlock', [slot, { transactionDetails: 'signatures', rewards: false, commitment: 'finalized', maxSupportedTransactionVersion: 0 }], fetcher));
-      if (!Array.isArray(block.signatures)) { historyVerified = false; continue; }
-      blocks.set(slot, block.signatures as string[]);
+      try {
+        const block = record(await rpc(url, 'getBlock', [slot, { transactionDetails: 'signatures', rewards: false, commitment: 'finalized', maxSupportedTransactionVersion: 0 }], fetcher));
+        if (!Array.isArray(block.signatures)) { historyVerified = false; blocks.set(slot, null); }
+        else blocks.set(slot, block.signatures as string[]);
+      } catch (error) {
+        if (!isPermanentHistoryGap(error)) throw error;
+        historyVerified = false;
+        blocks.set(slot, null);
+      }
     }
-    const index = blocks.get(slot)!.indexOf(signature);
+    const signaturesInBlock = blocks.get(slot);
+    if (signaturesInBlock === null) {
+      activities.push(...decodeSolanaActivity(tx, wallet, signature, 0).map(activity => ({ ...activity, source: 'unknown' as const })));
+      continue;
+    }
+    const index = signaturesInBlock!.indexOf(signature);
     if (index < 0) { historyVerified = false; continue; }
     activities.push(...decodeSolanaActivity(tx, wallet, signature, index));
   }

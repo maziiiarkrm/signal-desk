@@ -33,6 +33,11 @@
 - Live RPC checks were not run: neither `SOLANA_RPC_URL` nor
   `ROBINHOOD_RPC_URL` is explicitly configured. RPC scanner fixtures use
   injected fetchers and make no live calls. No credentials were printed.
+- Final review fix: permanent Solana transaction/block-history JSON-RPC errors
+  now mark provenance unverified and continue; transient history errors still
+  retry without accepting the scan cursor. Added error-code fixtures for both
+  paths. The UI's initial event list can still show token addresses when
+  metadata is available only through the separately enriched event endpoint.
 
 ## Completed in this change
 

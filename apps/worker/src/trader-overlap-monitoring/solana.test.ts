@@ -34,9 +34,61 @@ describe('direct Solana overlap scanning', () => {
     expect(result.activities).toHaveLength(1);
     expect(result.backfillComplete).toBe(true);
   });
-  it('does not consume a cursor when RPC lookup fails', async () => {
-    const fetcher = async () => Response.json({ error: { code: -32005 } });
+  it('does not consume a cursor when a historical transaction RPC error is transient', async () => {
+    const fetcher = async (_: URL | RequestInfo, init?: RequestInit) => {
+      const { method } = JSON.parse(String(init?.body));
+      if (method === 'getTokenAccountsByOwner') return Response.json({ result: { value: [] } });
+      if (method === 'getSignaturesForAddress') return Response.json({ result: [{ signature: 'retry', slot: 5, err: null }] });
+      if (method === 'getTransaction') return Response.json({ error: { code: -32005, message: 'Node is unhealthy' } });
+      return Response.json({ result: null });
+    };
     await expect(scanSolanaWallet({ network: 'solana', walletAddress: wallet, revision: 0, cursor: {}, knownTokens: [] }, fetcher)).rejects.toThrow();
+  });
+  it('advances across permanently unavailable transaction history and keeps later readable activity', async () => {
+    const fetcher = async (_: URL | RequestInfo, init?: RequestInit) => {
+      const { method, params } = JSON.parse(String(init?.body));
+      if (method === 'getTokenAccountsByOwner') return Response.json({ result: { value: [] } });
+      if (method === 'getSignaturesForAddress') return Response.json({ result: [
+        { signature: 'unavailable', slot: 6, err: null }, { signature: 'readable', slot: 5, err: null },
+      ] });
+      if (method === 'getTransaction' && params[0] === 'unavailable') return Response.json({ error: { code: -32011, message: 'Transaction history is not available from this node' } });
+      if (method === 'getTransaction') return Response.json({ result: transaction('0', '100') });
+      if (method === 'getBlock') return Response.json({ result: { signatures: ['readable'] } });
+      return Response.json({ result: null });
+    };
+    const result = await scanSolanaWallet({ network: 'solana', walletAddress: wallet, revision: 0, cursor: {}, knownTokens: [] }, fetcher);
+    expect(result.activities.map(activity => activity.id)).toEqual(['readable:' + mint]);
+    expect(result.backfillComplete).toBe(true);
+    expect(result.historyVerified).toBe(false);
+  });
+  it('continues with unknown history coverage when an old block is permanently unavailable', async () => {
+    const fetcher = async (_: URL | RequestInfo, init?: RequestInit) => {
+      const { method } = JSON.parse(String(init?.body));
+      if (method === 'getTokenAccountsByOwner') return Response.json({ result: { value: [] } });
+      if (method === 'getSignaturesForAddress') return Response.json({ result: [{ signature: 'missing-block', slot: 5, err: null }] });
+      if (method === 'getTransaction') return Response.json({ result: transaction('0', '100') });
+      if (method === 'getBlock') return Response.json({ error: { code: -32001, message: 'Block cleaned up' } });
+      return Response.json({ result: null });
+    };
+    const result = await scanSolanaWallet({ network: 'solana', walletAddress: wallet, revision: 0, cursor: {}, knownTokens: [] }, fetcher);
+    expect(result.backfillComplete).toBe(true);
+    expect(result.historyVerified).toBe(false);
+    expect(result.activities).toHaveLength(1);
+  });
+  it('retries an unavailable signature page without completing historical coverage', async () => {
+    let signatureCalls = 0;
+    const fetcher = async (_: URL | RequestInfo, init?: RequestInit) => {
+      const { method } = JSON.parse(String(init?.body));
+      if (method === 'getTokenAccountsByOwner') return Response.json({ result: { value: [] } });
+      if (method === 'getSignaturesForAddress') { signatureCalls++; return Response.json({ error: { code: -32011, message: 'Transaction history is not available from this node' } }); }
+      return Response.json({ result: null });
+    };
+    const first = await scanSolanaWallet({ network: 'solana', walletAddress: wallet, revision: 0, cursor: {}, knownTokens: [] }, fetcher);
+    expect(first.backfillComplete).toBe(false);
+    expect(first.historyVerified).toBe(false);
+    const retry = await scanSolanaWallet({ network: 'solana', walletAddress: wallet, revision: 1, cursor: first.cursor, knownTokens: [] }, fetcher);
+    expect(retry.backfillComplete).toBe(false);
+    expect(signatureCalls).toBe(2);
   });
   it('marks missing transaction history unknown without presenting it as verified', async () => {
     const fetcher = async (_: URL | RequestInfo, init?: RequestInit) => {
