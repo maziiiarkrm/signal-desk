@@ -5,6 +5,7 @@ import { Check, RefreshCw } from 'lucide-react';
 import { ComboWatchlists } from './combo-watchlists';
 import { TraderAvatar } from './trader-avatar';
 import { CoinIcon } from './coin-icon';
+import { TraderOverlapAlerts } from './trader-overlap-alerts';
 
 type AlertRecord = {
   id: string;
@@ -189,7 +190,7 @@ function sortHistoryEntries(entries: HistoryEntry[]) {
 }
 
 export function AlertsInbox({ initialFilters }: { initialFilters?: { coinId?: string; traderId?: string } }) {
-  const [view, setView] = useState<'saved' | 'history'>('saved');
+  const [view, setView] = useState<'saved' | 'traders' | 'history'>('saved');
   const [filters, setFilters] = useState(initialFilters ?? {});
   useEffect(() => { setFilters(initialFilters ?? {}); }, [initialFilters?.coinId, initialFilters?.traderId]);
 
@@ -204,6 +205,9 @@ export function AlertsInbox({ initialFilters }: { initialFilters?: { coinId?: st
         >
           Saved alerts
         </button>
+        <button type="button" className={`provider-tab${view === 'traders' ? ' active' : ''}`} aria-pressed={view === 'traders'} onClick={() => setView('traders')}>
+          Trader alerts
+        </button>
         <button
           type="button"
           className={`provider-tab${view === 'history' ? ' active' : ''}`}
@@ -213,7 +217,7 @@ export function AlertsInbox({ initialFilters }: { initialFilters?: { coinId?: st
           History
         </button>
       </div>
-      {view === 'saved' ? <ComboWatchlists initialFilters={filters} onFiltersChange={setFilters} /> : <AlertHistory />}
+      {view === 'saved' ? <ComboWatchlists initialFilters={filters} onFiltersChange={setFilters} /> : view === 'traders' ? <TraderOverlapAlerts /> : <AlertHistory />}
     </div>
   );
 }

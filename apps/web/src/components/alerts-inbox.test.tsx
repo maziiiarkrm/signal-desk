@@ -11,6 +11,8 @@ function savedAlertsBootstrap(url: string) {
     return { ok: true, json: async () => ({ data: emptyCatalog }) };
   if (url === '/backend/api/v1/watchlist/combos')
     return { ok: true, json: async () => ({ data: [] }) };
+  if (url === '/backend/api/v1/watchlist/trader-overlap-alerts')
+    return { ok: true, json: async () => ({ data: [] }) };
   return null;
 }
 
@@ -72,6 +74,16 @@ describe('AlertsInbox', () => {
     expect(await screen.findByText(/No saved alerts yet/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'History' }));
     expect(await screen.findByText(/No alert history yet/)).toBeTruthy();
+  });
+
+  it('opens the Trader-only alert builder separately from selected-coin alerts and history', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: URL | RequestInfo) => savedAlertsBootstrap(String(input)) ?? { ok: true, json: async () => ({ data: [] }) }));
+    render(<AlertsInbox />);
+    expect(await screen.findByText('No saved alerts yet')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Trader alerts' }));
+    expect(await screen.findByText('No Trader alerts yet')).toBeTruthy();
+    expect(screen.getByText('Shared token alerts')).toBeTruthy();
+    expect(screen.queryByText('Select Traders, not coins.')).toBeNull();
   });
 
   it('separates saved alert rules from their generated history', async () => {

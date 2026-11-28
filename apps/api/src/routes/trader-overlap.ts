@@ -11,7 +11,8 @@ import { enrichOverlapNotice } from '../trader-overlap/metadata.js';
 
 const base = '/api/v1/watchlist/trader-overlap-alerts';
 const flags = z.object({ enabled: z.boolean().optional(), emailEnabled: z.boolean().optional(), telegramEnabled: z.boolean().optional() }).strict().refine(v => Object.keys(v).length > 0);
-const include = { traders: { include: { person: { select: { id: true, name: true, avatarUrl: true } } } } } as const;
+const include = { traders: { include: { person: { select: { id: true, name: true, avatarUrl: true } } } },
+  events: { orderBy: { createdAt: 'desc' as const }, take: 20 } } as const;
 const paging = z.object({ cursor: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(100).default(25) });
 
 async function ownedTraders(tx: Prisma.TransactionClient, userId: string, workspaceId: string, definition: OverlapDefinition) {
