@@ -43,7 +43,7 @@ async function channelEnabled(
     userId: string;
     workspaceId: string;
     channel: 'email' | 'telegram';
-    sourceType: 'holder_activity' | 'combo_event' | 'email_verification';
+    sourceType: 'holder_activity' | 'combo_event' | 'email_verification' | 'trader_overlap_event';
     sourceId: string | null;
     payload: Prisma.JsonValue;
   },

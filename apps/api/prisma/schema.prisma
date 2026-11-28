@@ -50,6 +50,7 @@ enum DeliveryChannel {
 }
 
 enum DeliverySourceType {
+  trader_overlap_event
   holder_activity
   combo_event
   email_verification
@@ -97,6 +98,7 @@ model User {
 }
 
 model Workspace {
+  traderOverlapAlerts         TraderOverlapAlert[]
   id                          String                       @id @default(uuid()) @db.Uuid
   ownerUserId                 String                       @unique @db.Uuid
   name                        String                       @default("My workspace") @db.VarChar(80)
@@ -300,6 +302,7 @@ model WatchlistEntry {
 }
 
 model WatchlistPerson {
+  overlapMemberships          TraderOverlapAlertTrader[]
   id                  String                     @id @default(uuid()) @db.Uuid
   userId              String                     @db.Uuid
   workspaceId         String                     @db.Uuid
@@ -775,4 +778,98 @@ model ProviderSyncState {
 
   @@unique([provider, resourceKey])
   @@index([provider, lastSuccessfulSyncAt])
+}
+
+model TraderOverlapAlert {
+  id              String @id @default(uuid()) @db.Uuid
+  userId          String @db.Uuid
+  workspaceId     String @db.Uuid
+  name            String @db.VarChar(64)
+  mode            ComboThresholdMode
+  k               Int?
+  acquisition     String @db.VarChar(16)
+  enabled         Boolean @default(true)
+  emailEnabled    Boolean @default(false)
+  telegramEnabled Boolean @default(false)
+  scanStatus      String @default("scanning") @db.VarChar(24)
+  lastEvaluatedAt DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  workspace       Workspace @relation(fields: [workspaceId, userId], references: [id, ownerUserId], onDelete: Cascade)
+  traders         TraderOverlapAlertTrader[]
+  states          TraderOverlapTokenState[]
+  events          TraderOverlapEvent[]
+
+  @@unique([id, userId])
+  @@index([workspaceId, createdAt])
+}
+
+model TraderOverlapAlertTrader {
+  alertId  String @db.Uuid
+  personId String @db.Uuid
+  userId   String @db.Uuid
+  alert    TraderOverlapAlert @relation(fields: [alertId, userId], references: [id, userId], onDelete: Cascade)
+  person   WatchlistPerson @relation(fields: [personId, userId], references: [id, userId], onDelete: Restrict)
+  @@id([alertId, personId])
+  @@index([personId])
+}
+
+model TraderOverlapTokenState {
+  alertId       String @db.Uuid
+  network       WatchlistNetwork
+  tokenAddress  String @db.VarChar(128)
+  isActive      Boolean @default(false)
+  version       Int @default(0)
+  payload       Json
+  updatedAt     DateTime @updatedAt
+  alert         TraderOverlapAlert @relation(fields: [alertId], references: [id], onDelete: Cascade)
+  @@id([alertId, network, tokenAddress])
+}
+
+model TraderOverlapEvent {
+  id           String @id @default(uuid()) @db.Uuid
+  alertId      String @db.Uuid
+  network      WatchlistNetwork
+  tokenAddress String @db.VarChar(128)
+  version      Int
+  type         String @db.VarChar(24)
+  payload      Json
+  createdAt    DateTime @default(now())
+  alert        TraderOverlapAlert @relation(fields: [alertId], references: [id], onDelete: Cascade)
+  @@unique([alertId, network, tokenAddress, version])
+  @@index([alertId, createdAt, id])
+}
+
+model WalletActivityCursor {
+  id               String @id @default(uuid()) @db.Uuid
+  network          WatchlistNetwork
+  walletAddress    String @db.VarChar(128)
+  revision         Int @default(0)
+  cursor           Json @default("{}")
+  balancesComplete Boolean @default(false)
+  backfillComplete Boolean @default(false)
+  historyVerified  Boolean @default(false)
+  observedAt       DateTime?
+  events           WalletActivityEvent[]
+  holdings         WalletTokenAcquisitionLot[]
+  @@unique([network, walletAddress])
+}
+
+model WalletActivityEvent {
+  indexId  String @db.Uuid
+  eventKey String @db.VarChar(255)
+  payload  Json
+  index    WalletActivityCursor @relation(fields: [indexId], references: [id], onDelete: Cascade)
+  @@id([indexId, eventKey])
+}
+
+// One row per wallet/token; lots are exact integer strings in FIFO order.
+model WalletTokenAcquisitionLot {
+  indexId      String @db.Uuid
+  tokenAddress String @db.VarChar(128)
+  quantity     String @db.VarChar(100)
+  decimals     Int
+  lots         Json
+  index        WalletActivityCursor @relation(fields: [indexId], references: [id], onDelete: Cascade)
+  @@id([indexId, tokenAddress])
 }
