@@ -1,0 +1,46 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { Keypair } from '@solana/web3.js';
+import { createApiApp } from '../app.js';
+const db = new PrismaClient();
+const email = `overlap-${randomUUID()}@example.test`;
+describe.skipIf(process.env.RUN_DB_INTEGRATION !== 'true')('Trader overlap API ownership and ingestion', () => {
+  let app: Awaited<ReturnType<typeof createApiApp>>;
+  const walletAddress = Keypair.generate().publicKey.toBase58();
+  afterAll(async () => {
+    await app?.close(); await db.user.deleteMany({ where: { email } });
+    await db.walletActivityCursor.deleteMany({ where: { walletAddress } }); await db.$disconnect();
+  });
+  it('validates owned Traders, requires CSRF, and only ingests enabled watched wallets', async () => {
+    process.env.WORKER_INGEST_TOKEN = 'overlap-worker-test';
+    app = await createApiApp({ prisma: db });
+    const base = '/api/v1/watchlist/trader-overlap-alerts';
+    expect((await app.inject({ method: 'GET', url: base })).statusCode).toBe(401);
+    const registration = await app.inject({ method: 'POST', url: '/api/v1/auth/register', payload: { email, password: 'correct horse battery staple' } });
+    expect(registration.statusCode).toBe(201);
+    const headers = { cookie: String(registration.headers['set-cookie']).split(';')[0]!, 'x-csrf-token': registration.json().csrfToken };
+    const owner = await db.user.findUniqueOrThrow({ where: { email }, include: { workspace: true } });
+    const person = await db.watchlistPerson.create({ data: { userId: owner.id, workspaceId: owner.workspace!.id, name: 'Test Trader', normalizedName: 'test trader' } });
+    await db.watchlistWallet.create({ data: { userId: owner.id, workspaceId: owner.workspace!.id, personId: person.id, network: 'solana', address: walletAddress, normalizedAddress: walletAddress } });
+    const definition = { name: 'Trader overlap', traderIds: [person.id], mode: 'any', k: null, acquisition: 'buy' };
+    expect((await app.inject({ method: 'POST', url: base, headers: { cookie: headers.cookie }, payload: definition })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: base, headers, payload: { ...definition, traderIds: [randomUUID()] } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'POST', url: base, headers, payload: { ...definition, acquisition: 'sell' } })).statusCode).toBe(400);
+    const created = await app.inject({ method: 'POST', url: base, headers, payload: definition });
+    expect(created.statusCode).toBe(201);
+    const id = created.json().data.id;
+    expect((await app.inject({ method: 'GET', url: base, headers })).json().data[0].traders[0].person.id).toBe(person.id);
+    const worker = { 'x-worker-token': 'overlap-worker-test' };
+    expect((await app.inject({ method: 'GET', url: '/internal/v1/trader-overlap/resources' })).statusCode).toBe(401);
+    const resources = (await app.inject({ method: 'GET', url: '/internal/v1/trader-overlap/resources', headers: worker })).json().data;
+    expect(resources.some((r: { walletAddress: string }) => r.walletAddress === walletAddress)).toBe(true);
+    const observation = { network: 'solana', walletAddress, revision: 0, observedAt: new Date().toISOString(), cursor: {}, balances: [], activities: [], balancesComplete: true, backfillComplete: true, historyVerified: true };
+    expect((await app.inject({ method: 'POST', url: '/internal/v1/trader-overlap/observations', headers: worker, payload: observation })).json().data.accepted).toBe(true);
+    expect((await app.inject({ method: 'POST', url: '/internal/v1/trader-overlap/observations', headers: worker, payload: observation })).json().data.accepted).toBe(false);
+    expect((await app.inject({ method: 'PATCH', url: `${base}/${id}`, headers, payload: { enabled: false } })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'POST', url: '/internal/v1/trader-overlap/observations', headers: worker, payload: { ...observation, revision: 1 } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'DELETE', url: `${base}/${randomUUID()}`, headers })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'DELETE', url: `${base}/${id}`, headers })).statusCode).toBe(204);
+  });
+});

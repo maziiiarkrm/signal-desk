@@ -19,6 +19,7 @@ import { registerWatchlistRoutes } from './routes/watchlist.js';
 import { registerWatchlistCatalogRoutes } from './routes/watchlist-catalog.js';
 import { registerChainMonitoringRoutes } from './routes/chain-monitoring.js';
 import { registerComboRoutes } from './routes/combos.js';
+import { registerTraderOverlapRoutes } from './routes/trader-overlap.js';
 import { registerTelegramRoutes } from './routes/telegram.js';
 import { registerDeliveryRoutes } from './routes/delivery.js';
 import { registerAlertRoutes } from './routes/alerts.js';
@@ -302,6 +303,7 @@ export async function createApiApp(
   );
   registerChainMonitoringRoutes(app, database);
   registerComboRoutes(app, database);
+  registerTraderOverlapRoutes(app, database);
   registerTelegramRoutes(app, database);
   registerDeliveryRoutes(app, database);
   registerAlertRoutes(app, database);
