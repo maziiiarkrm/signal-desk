@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Bell, Check, LoaderCircle, Plus, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
+import { Bell, LoaderCircle, Plus, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
 import { CoinIcon } from './coin-icon';
 import { TraderAvatar } from './trader-avatar';
 
