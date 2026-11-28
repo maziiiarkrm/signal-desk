@@ -1,5 +1,39 @@
 # Implementation status
 
+## Trader overlap alerts (2026-11-28)
+
+- Added workspace-owned rules that compare saved Traders by shared token and
+  chain with any/all/K-of-N thresholds and buy/transfer/any source filters.
+- Added direct Solana and Robinhood Chain JSON-RPC scanners, incremental
+  wallet cursors, idempotent activity storage, FIFO acquisition lots, and
+  per-token match/loss/re-match events through the existing delivery outbox.
+- Existing positions are included in initial evaluation. Unknown acquisition
+  provenance counts for every filter and is labeled. Native SOL/ETH are
+  excluded; supported assets are SPL, Token-2022, and ERC-20.
+- Monitoring does not use Helius or Bitquery. Historical completeness depends
+  on the configured RPC endpoint's retention/archive capabilities; Robinhood
+  ERC-20 discovery uses transfer logs rather than a provider-specific token
+  enumeration API. Metadata is best-effort and falls back to address/icon.
+- A Trader-alert view was added to Alerts with scan status, event history,
+  channel settings, and enable/disable/delete controls.
+
+### Verification for Trader overlap alerts
+
+- Package manager `pnpm` was not installed in this environment. Its workspace
+  scripts were run through the installed local Vitest, ESLint, TypeScript,
+  Next.js, and Prisma executables instead.
+- Workspace tests — passed: shared 33; API 166 (12 skipped); worker 73; web 94.
+- Workspace lint — passed for shared, API, worker, and web.
+- API and worker TypeScript builds, Next.js production build, and all four
+  workspace typechecks — passed. Next.js emitted existing workspace-root,
+  Tailwind-content, and ESLint-plugin warnings.
+- `node apps/api/prisma/with-env.mjs migrate deploy` — passed; no pending
+  migrations. `node apps/api/prisma/with-env.mjs test-db` — passed: 176 passed,
+  2 opt-in provider integration tests skipped.
+- Live RPC checks were not run: neither `SOLANA_RPC_URL` nor
+  `ROBINHOOD_RPC_URL` is explicitly configured. RPC scanner fixtures use
+  injected fetchers and make no live calls. No credentials were printed.
+
 ## Completed in this change
 
 - Added a forward PostgreSQL migration and Prisma models for UUID users/sessions, multi-platform trader profiles, identity evidence, normalized multi-chain wallets, trades, position/price snapshots, private watchlists/alerts/preferences, provider sync runs, and deduplicated ingestion events. Legacy profile, wallet, trade, snapshot, and watchlist rows are migrated into the new relations where possible.

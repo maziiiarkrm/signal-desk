@@ -328,6 +328,25 @@ status.
 - `PATCH /api/v1/alerts/:id/read` marks an alert as read.
 - Unread count is available in the response envelope.
 
+**Trader overlap alerts:** These are separate from selected-coin combo rules.
+An owner selects saved `WatchlistPerson` Traders, a distinct-Trader threshold
+(`any`, `all`, or K-of-N), an acquisition filter, and delivery channels. For
+each chain/token, linked wallets are collapsed to one holding per Trader.
+Native SOL/ETH are omitted; SPL, Token-2022, and ERC-20 holdings are indexed.
+An internal incremental index stores wallet cursors, idempotent activity events,
+and FIFO source lots. Source is `buy`, `transfer`, or `unknown`; unknown source
+counts for every filter and is included in notices.
+
+Current balances and history are scanned by the worker through direct Solana
+and Robinhood Chain JSON-RPC. Helius and Bitquery are not used by this feature.
+Existing positions are evaluated during initial backfill; positive matches may
+notify before all historical pages finish. Loss transitions require complete,
+fresh initial coverage. RPC gaps preserve prior confirmed state. Per-token
+state changes create durable event snapshots and use the existing delivery
+outbox; each token independently notifies on match, loss, and re-match.
+Metadata is fetched outside the state transaction and is optional, with address
+and generic-icon fallback.
+
 ---
 
 ### 2.12 Identity evidence system
@@ -598,6 +617,25 @@ The PnL engine rejects snapshots older than its configured threshold (default 24
 ### Workspace and private watchlists
 
 Each User owns exactly one Workspace. Workspace membership is intentionally not shown in the UI yet. A Workspace owns notification email/verification, Telegram linking, alert preferences/history/outbox, legacy watchlist entries, the chain-aware catalog, and saved combo alerts. Existing records are backfilled to the owner’s Workspace by migration. Public `TraderProfile`, `Wallet`, `Trade`, price, and chain-observation data remain shared provider data rather than being duplicated per Workspace.
+Trader overlap definitions and membership rows are workspace-owned. Shared public-chain index rows are keyed by `(network, normalized wallet)` because the wallet activity itself is public; rules, per-token transitions, and recipient events remain workspace-scoped. Activity event keys and scanner revisions make ingestion replay-safe. Acquisition lots are exact integer strings in FIFO order, persisted per wallet/token.
+
+### Trader overlap persistence
+
+| Model | Purpose |
+|---|---|
+| `TraderOverlapAlert` / `TraderOverlapAlertTrader` | Owner-scoped rule, threshold, channels, scan status, and selected saved Traders. |
+| `WalletActivityCursor` | Public wallet's resumable chain cursor, current coverage flags, and accepted observation revision. |
+| `WalletActivityEvent` / `WalletTokenAcquisitionLot` | Idempotent normalized movements and current source-attributed lots, using integer quantities as decimal strings. |
+| `TraderOverlapTokenState` | One active/inactive transition state per alert, network, and token. |
+| `TraderOverlapEvent` | Immutable match/loss snapshots and delivery source records. |
+
+Standard RPC history retention is provider-dependent. Solana history uses
+`getSignaturesForAddress`, `getTransaction`, and `getBlock`; Robinhood uses
+`eth_getLogs` plus transaction/receipt and `eth_call`. Robinhood backfill
+requires archive log support and discovers tokens from transfer logs because
+standard JSON-RPC does not enumerate all wallet ERC-20 balances. See
+[`PROVIDERS.md`](./PROVIDERS.md#trader-overlap-monitoring) for scan and
+provenance constraints.
 
 ### WatchlistEntry
 Private to the owning Workspace. Supports both trader handles and wallet addresses.
@@ -1109,11 +1147,11 @@ See `.env.example` for the full list.
 | `PUMPPORTAL_STREAM_ENABLED`| Optional                      |                                    |
 | `FOMO_STREAM_HANDLE`       | Optional                      | Override auto-detected handle      |
 | `PUMPPORTAL_API_KEY`       | Required for PumpPortal stream|                                    |
-| `HELIUS_API_KEY`           | Optional                      | Solana parsed transaction history; balances use public RPC by default |
-| `SOLANA_RPC_URL`           | Optional                      | Overrides the public Solana RPC for balance reads |
-| `ROBINHOOD_RPC_URL`        | Optional                      | Overrides public Robinhood Chain RPC for balance reads; chain ID 4663 |
-| `BITQUERY_API_TOKEN`       | Optional                      | Robinhood Chain transaction history; not required for balance alerts |
-| `CHAIN_MONITORING_ENABLED` | Optional (`true`/`false`)     | Default false; target interval one minute |
+| `HELIUS_API_KEY`           | Optional                      | Used by other Solana metadata/research features; not Trader overlap scanning |
+| `SOLANA_RPC_URL`           | Optional                      | Overrides public Solana JSON-RPC for chain monitoring and metadata |
+| `ROBINHOOD_RPC_URL`        | Optional                      | Overrides Robinhood Chain JSON-RPC; chain ID 4663 |
+| `BITQUERY_API_TOKEN`       | Optional                      | Used by separate indexed provider features; not Trader overlap scanning |
+| `CHAIN_MONITORING_ENABLED` | Optional (`true`/`false`)     | Default false; enables balance monitoring and Trader overlap scanning |
 | `CHAIN_MONITORING_INTERVAL_MS` | Optional                  | Default 60000; 60000 ms minimum |
 | `API_BASE_URL`             | Optional (default localhost)  |                                    |
 | `WORKER_PORT`              | Optional (default 4001)       |                                    |

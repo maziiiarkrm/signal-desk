@@ -11,6 +11,7 @@ capability does not automatically enable the others.
 - [Environment and credentials](#environment-and-credentials)
 - [PumpFomo: Trader search and coin metadata](#pumpfomo-trader-search-and-coin-metadata)
 - [RPC: holding-based alerts and wallet research](#rpc-holding-based-alerts-and-wallet-research)
+- [Trader overlap monitoring](#trader-overlap-monitoring)
 - [PumpDev: live Pump.fun activity](#pumpdev-live-pumpfun-activity)
 - [Email and Telegram](#email-and-telegram)
 - [Optional and legacy integrations](#optional-and-legacy-integrations)
@@ -142,6 +143,52 @@ native balance; arbitrary ERC-20 enumeration still requires an indexed endpoint.
   the token multiplier.
 - Unknown prices stay unknown. Partial coverage does not imply a complete
   valuation, and estimates do not account for sell-side slippage.
+
+### Trader overlap monitoring
+
+Trader overlap alerts scan saved Trader wallets directly. Enable
+`CHAIN_MONITORING_ENABLED=true`; both RPC URLs default to their public mainnet
+endpoints, but dedicated standard JSON-RPC endpoints are recommended for
+reliability. Trader overlap monitoring does **not** call Helius or Bitquery and
+does not need either credential. Those integrations remain available to other,
+separate product capabilities.
+
+| Chain | Standard JSON-RPC methods used | Coverage requirements |
+| --- | --- | --- |
+| Solana | `getTokenAccountsByOwner`, `getSignaturesForAddress`, `getTransaction`, `getBlock` | Parsed SPL and Token-2022 account data; transaction history for the wallet and discovered token accounts. V0 transactions are requested. |
+| Robinhood Chain (chain ID 4663 / `0x1237`) | `eth_chainId`, `eth_getBlockByNumber`, `eth_getLogs`, `eth_getTransactionReceipt`, `eth_getTransactionByHash`, `eth_call` | Finalized blocks, address-filtered ERC-20 transfer logs, receipt/transaction lookup, `balanceOf`, and token metadata calls. Historical backfill needs archive-capable log access. |
+
+Both scanners page history and persist cursors so polling resumes after restarts.
+The Robinhood scanner bounds each history window and reduces the range when a
+provider rejects a large request; slow archive scans can therefore take many
+poll cycles. RPC providers differ in retention, rate limits, transaction
+version support, and log-range caps. Missing/pruned Solana transactions or
+unsupported archive history leave provenance unverified; they must not be
+treated as evidence that a prior holding disappeared. A scan failure does not
+submit a zero balance. Loss notifications are held until a rule's initial
+coverage is complete and its wallet observations are fresh. Positive holdings
+can qualify during the initial scan.
+
+Only SPL and Token-2022 fungible balances and ERC-20 balances are included;
+native SOL/ETH and NFTs are excluded. Robinhood has no general token-enumeration
+method in standard JSON-RPC, so the scanner discovers ERC-20 contracts from
+transfer logs and continues checking indexed token candidates. Tokens with no
+discoverable transfer history cannot be found through a balance call alone.
+
+Acquisition lots are reconstructed in FIFO order from indexed net token
+movements. Recognized Jupiter swap output on Solana and supported direct pool
+swap output on Robinhood Chain can be labeled **buy**. Plain recognized inbound
+token transfers are **transfer**. Other deposits, unrecognized programs, and
+incomplete history are **unknown**. Unknown holdings deliberately qualify for
+Buy-only, Transfer-only, and Any rules, and notices identify them. Outgoing
+transfers and sales consume the oldest lots; the same Trader counts once per
+token/chain regardless of wallet count.
+
+Metadata is optional enrichment, not a monitoring dependency. Solana names and
+symbols use PumpFomo when configured and otherwise direct Metaplex/Token-2022
+RPC; Robinhood uses ERC-20 name/symbol calls and an optional public asset
+catalog for logos. Failed metadata lookup falls back to the token address and
+the app's generic icon. No off-chain token URI is fetched by this feature.
 
 ## PumpDev: live Pump.fun activity
 

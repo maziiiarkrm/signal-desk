@@ -18,7 +18,8 @@ transactions.
 - **Organize your watchlist** — keep coins, imported or manually saved Traders,
   and standalone wallets in one place.
 - **Build holding-based alerts** — choose which holders and coins must match,
-  with configurable notification frequency.
+  with configurable notification frequency, or compare saved Traders for
+  shared-token overlap without selecting tokens in advance.
 - **Receive notifications** — send qualifying alerts to verified email or
   linked Telegram accounts, and review events in the app.
 
@@ -199,6 +200,27 @@ Telegram in **Settings**, then select a channel on the alert.
 You can disable a rule without deleting its setup or history. Coin and Trader
 filters help find saved rules; deleting a rule requires confirmation and
 removes its history, but keeps watchlist items.
+
+### Trader overlap alerts
+
+In **Alerts → Trader alerts**, select saved Traders and choose **at least one**,
+**all**, or **K of N**. Each token on each chain is evaluated separately, and
+each Trader counts once even when several linked wallets hold the token. Choose
+**Buy only**, **Transfer only**, or **Any**. If the source cannot be confidently
+classified, that holding is labeled **unknown** and still counts for every
+filter. Native SOL and ETH are excluded; SPL, Token-2022, and ERC-20 tokens are
+included.
+
+The first scan evaluates existing positions and can send a positive match as
+soon as it is observed. An alert stays enabled after a match. It reports a
+token's first match, later loss, and re-match; it does not repeat while the
+token stays matched. Losses wait until initial history coverage completes, and
+stale or failed RPC scans do not erase the last confirmed match. The initial
+scan can take time, especially with archive-limited RPC endpoints.
+
+Trader overlap monitoring uses standard Solana and Robinhood Chain JSON-RPC;
+it does **not** use Helius or Bitquery. See the [RPC monitoring guide](./documents/PROVIDERS.md#trader-overlap-monitoring) for endpoint capabilities,
+archive-history limits, source recognition, and metadata fallback.
 
 ## Development
 
