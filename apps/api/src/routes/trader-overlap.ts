@@ -6,6 +6,8 @@ import { requireUser } from '../auth.js';
 import { hasValidWorkerToken } from '../security.js';
 import { ApiError } from '../errors.js';
 import { ingestWalletActivity } from '../trader-overlap/repository.js';
+import { evaluateTraderOverlapObservation } from '../trader-overlap/evaluator.js';
+import { enrichOverlapNotice } from '../trader-overlap/metadata.js';
 
 const base = '/api/v1/watchlist/trader-overlap-alerts';
 const flags = z.object({ enabled: z.boolean().optional(), emailEnabled: z.boolean().optional(), telegramEnabled: z.boolean().optional() }).strict().refine(v => Object.keys(v).length > 0);
@@ -38,6 +40,7 @@ export function registerTraderOverlapRoutes(app: FastifyInstance, db: PrismaClie
       return tx.traderOverlapAlert.create({ data: { ...settings, userId: user.id, workspaceId: user.workspace.id,
         traders: { create: traderIds.map(personId => ({ personId })) } }, include });
     });
+    await db.$transaction(tx => evaluateTraderOverlapObservation(tx, [alert.id]), { timeout: 30_000 });
     return reply.status(201).send({ data: alert });
   });
   app.patch<{ Params: { alertId: string } }>(`${base}/:alertId`, async (request, reply) => {
@@ -56,6 +59,7 @@ export function registerTraderOverlapRoutes(app: FastifyInstance, db: PrismaClie
       }
       return tx.traderOverlapAlert.update({ where: { id: alertId }, data: { ...parsedFlags.data, ...(parsedFlags.data?.enabled ? { scanStatus: 'scanning' } : {}) }, include });
     });
+    await db.$transaction(tx => evaluateTraderOverlapObservation(tx, [alert.id]), { timeout: 30_000 });
     return { data: alert };
   });
   app.delete<{ Params: { alertId: string } }>(`${base}/:alertId`, async (request, reply) => {
@@ -76,7 +80,8 @@ export function registerTraderOverlapRoutes(app: FastifyInstance, db: PrismaClie
     const rows = await db.traderOverlapEvent.findMany({ where: { alertId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: query.limit + 1,
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}) });
     const data = rows.slice(0, query.limit);
-    return { data, nextCursor: rows.length > query.limit ? data.at(-1)?.id : null };
+    const enriched = await Promise.all(data.map(async event => ({ ...event, payload: await enrichOverlapNotice(event.payload) })));
+    return { data: enriched, nextCursor: rows.length > query.limit ? data.at(-1)?.id : null };
   });
   app.get('/internal/v1/trader-overlap/resources', async (request, reply) => {
     if (!hasValidWorkerToken(request.headers['x-worker-token'])) return reply.status(401).send({ error: { message: 'Worker token required.' } });
@@ -98,7 +103,21 @@ export function registerTraderOverlapRoutes(app: FastifyInstance, db: PrismaClie
     if (new Set(batch.balances.map(b => b.tokenAddress)).size !== batch.balances.length) throw new ApiError('INVALID_OBSERVATION', 400, 'Duplicate token balance.');
     const watched = await db.watchlistWallet.count({ where: { network: batch.network, normalizedAddress: batch.walletAddress, person: { overlapMemberships: { some: { alert: { enabled: true } } } } } });
     if (!watched) throw new ApiError('UNWATCHED_WALLET', 400, 'Wallet is not used by an enabled Trader alert.');
-    const accepted = await db.$transaction(tx => ingestWalletActivity(tx, batch), { timeout: 30_000 });
+    const accepted = await db.$transaction(async tx => {
+      const accepted = await ingestWalletActivity(tx, batch);
+      if (accepted) {
+        const affected = await tx.traderOverlapAlert.findMany({ where: { enabled: true, traders: { some: { person: { wallets: { some: { network: batch.network, normalizedAddress: batch.walletAddress } } } } } }, select: { id: true } });
+        await evaluateTraderOverlapObservation(tx, affected.map(a => a.id));
+      }
+      return accepted;
+    }, { timeout: 30_000 });
     return { data: { accepted } };
+  });
+  app.post('/internal/v1/trader-overlap/evaluate', async (request, reply) => {
+    if (!hasValidWorkerToken(request.headers['x-worker-token'])) return reply.status(401).send({ error: { message: 'Worker token required.' } });
+    // Reconcile wallet removals and rule edits, including rules with no wallets left.
+    const rules = await db.traderOverlapAlert.findMany({ where: { enabled: true }, select: { id: true } });
+    for (const rule of rules) await db.$transaction(tx => evaluateTraderOverlapObservation(tx, [rule.id]), { timeout: 30_000 });
+    return { data: { evaluated: rules.length } };
   });
 }

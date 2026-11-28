@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 export type DeliveryDb = Prisma.TransactionClient;
 export type DeliveryChannelValue = 'email' | 'telegram';
 export type DeliverySourceValue =
+  | 'trader_overlap_event'
   | 'holder_activity'
   | 'combo_event'
   | 'email_verification';

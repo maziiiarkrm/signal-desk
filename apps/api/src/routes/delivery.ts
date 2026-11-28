@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireUser } from '../auth.js';
 import { isEmailSenderConfigured } from '../delivery/email-config.js';
 import { hasValidWorkerToken } from '../security.js';
+import { enrichOverlapNotice } from '../trader-overlap/metadata.js';
 
 const claimQuerySchema = z.object({
   channels: z.string().transform((value) => value.split(',')).pipe(
@@ -49,6 +50,10 @@ async function channelEnabled(
   },
 ) {
   if (outbox.sourceType === 'email_verification') return true;
+  if (outbox.sourceType === 'trader_overlap_event' && outbox.sourceId) {
+    const rule = await prisma.traderOverlapAlert.findFirst({ where: { id: outbox.sourceId, workspaceId: outbox.workspaceId } });
+    return Boolean(rule?.enabled && (outbox.channel === 'email' ? rule.emailEnabled : rule.telegramEnabled));
+  }
   if (outbox.sourceType === 'combo_event' && outbox.sourceId) {
     const combo = await prisma.comboWatchlist.findFirst({
       where: { id: outbox.sourceId, workspaceId: outbox.workspaceId },
@@ -453,7 +458,15 @@ export function registerDeliveryRoutes(app: FastifyInstance, prisma: PrismaClien
       }
       return claimed;
     });
-    return { data: jobs };
+    const enriched = await Promise.all(jobs.map(async job => {
+      const payload = job.payload as Record<string, unknown>;
+      if (payload?.template !== 'trader_overlap_event') return job;
+      const value = await enrichOverlapNotice(payload);
+      await prisma.deliveryOutbox.updateMany({ where: { id: job.id }, data: { payload: value } });
+      if (typeof payload.eventId === 'string') await prisma.traderOverlapEvent.updateMany({ where: { id: payload.eventId }, data: { payload: value } });
+      return { ...job, payload: value };
+    }));
+    return { data: enriched };
   });
 
   app.post<{ Params: { id: string } }>(

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { normalizeImageUrl } from '@cti/shared';
+import { normalizeImageUrl, overlapNoticeSchema } from '@cti/shared';
 
 const ruleSchema = z.object({
   holderMode: z.enum(['any', 'all', 'k_of_n']),
@@ -218,6 +218,17 @@ function renderComboEvent(comboName: string, eventType: string | undefined, occu
 }
 
 export function renderEmail(payload: unknown): RenderedEmail {
+  const overlap = overlapNoticeSchema.safeParse(payload);
+  if (overlap.success) {
+    const p = overlap.data, coin = p.coinName || p.coinAddress;
+    const subject = `${p.alertName}: ${coin} ${p.eventType === 'matched' ? 'matches' : 'no longer matches'}`;
+    const text = [subject, `${prettyNetwork(p.network)} · ${p.coinAddress}`,
+      `Requires ${p.required} Traders · ${p.acquisition === 'any' ? 'Buy or incoming transfer' : p.acquisition === 'buy' ? 'Buy only' : 'Transfer only'}`,
+      `Qualifying Traders: ${p.traders.join(', ') || 'None'}`,
+      p.unknownTraders.length ? `Unknown acquisition source (counts for either filter): ${p.unknownTraders.join(', ')}` : '',
+      `Observed: ${readableTime(p.occurredAt)}`].filter(Boolean).join('\n');
+    return { subject, text, html: `<div style="font-family:Arial,sans-serif;padding:24px">${emailAvatar(p.coinImageUrl, coin)}<h2>${escapeHtml(subject)}</h2><p style="white-space:pre-line">${escapeHtml(text)}</p></div>` };
+  }
   const input = payloadSchema.parse(payload);
   let subject: string;
   let text: string;
@@ -319,6 +330,18 @@ function renderVerificationHtml(code: string) {
 }
 
 export function renderTelegramMessage(payload: unknown) {
+  const overlap = overlapNoticeSchema.safeParse(payload);
+  if (overlap.success) {
+    const message = renderEmail(overlap.data).text;
+    let escaped = escapeHtml(message);
+    if (escaped.length > 3800) {
+      // Escape after truncation so HTML entities are never cut in half.
+      let length = Math.min(message.length, 1500);
+      while (escapeHtml(message.slice(0, length)).length > 3700) length -= 100;
+      escaped = `${escapeHtml(message.slice(0, length))}\n… See Alerts for all Traders.`;
+    }
+    return escaped;
+  }
   const input = payloadSchema.parse(payload);
   if (input.template !== 'combo_event') {
     const email = renderEmail(input);

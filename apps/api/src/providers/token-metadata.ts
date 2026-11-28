@@ -37,7 +37,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 export class TokenMetadataResolver {
   private readonly cache = new Map<string, { result: TokenMetadataResult; expiresAt: number }>();
   private readonly inFlight = new Map<string, Promise<TokenMetadataResult>>();
-  constructor(private readonly fetcher: Fetcher = fetch) {}
+  constructor(private readonly fetcher: Fetcher = fetch, private readonly options: { directRpcOnly?: boolean } = {}) {}
 
   async resolve(
     network: WatchlistNetwork,
@@ -125,7 +125,7 @@ export class TokenMetadataResolver {
         ? process.env.SOLANA_RPC_URL
         : process.env.ROBINHOOD_RPC_URL;
     if (configured?.trim()) return configured.trim();
-    if (network === 'solana' && process.env.HELIUS_API_KEY)
+    if (!this.options.directRpcOnly && network === 'solana' && process.env.HELIUS_API_KEY)
       return `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(process.env.HELIUS_API_KEY)}`;
     return DEVELOPMENT_RPC_URLS[network];
   }

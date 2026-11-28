@@ -30,6 +30,7 @@ describe.skipIf(process.env.RUN_DB_INTEGRATION !== 'true')('Trader overlap API o
     const created = await app.inject({ method: 'POST', url: base, headers, payload: definition });
     expect(created.statusCode).toBe(201);
     const id = created.json().data.id;
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/watchlist/people/${person.id}`, headers })).statusCode).toBe(409);
     expect((await app.inject({ method: 'GET', url: base, headers })).json().data[0].traders[0].person.id).toBe(person.id);
     const worker = { 'x-worker-token': 'overlap-worker-test' };
     expect((await app.inject({ method: 'GET', url: '/internal/v1/trader-overlap/resources' })).statusCode).toBe(401);

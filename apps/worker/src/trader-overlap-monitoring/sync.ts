@@ -43,6 +43,7 @@ export async function startTraderOverlapLoop(log: FastifyBaseLogger) {
     workerState.traderOverlapStatus = 'scanning';
     try {
       const result = await runTraderOverlapCycle();
+      await internalFetch('/internal/v1/trader-overlap/evaluate', { method: 'POST', signal: AbortSignal.timeout(60_000) });
       workerState.traderOverlapStatus = result.failed ? 'degraded' : result.scanned ? 'idle' : 'waiting-for-alerts';
       if (result.failed) log.warn({ failedWallets: result.failed }, 'Trader overlap scans incomplete; prior match state preserved');
     } catch { workerState.traderOverlapStatus = 'degraded'; log.warn('Trader overlap monitoring could not load resources'); }

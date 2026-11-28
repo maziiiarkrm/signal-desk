@@ -809,7 +809,7 @@ model TraderOverlapAlertTrader {
   personId String @db.Uuid
   userId   String @db.Uuid
   alert    TraderOverlapAlert @relation(fields: [alertId, userId], references: [id, userId], onDelete: Cascade)
-  person   WatchlistPerson @relation(fields: [personId, userId], references: [id, userId], onDelete: Restrict)
+  person   WatchlistPerson @relation(fields: [personId, userId], references: [id, userId], onDelete: NoAction)
   @@id([alertId, personId])
   @@index([personId])
 }

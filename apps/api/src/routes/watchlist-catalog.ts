@@ -447,6 +447,8 @@ export function registerWatchlistCatalogRoutes(
               include: { wallets: { select: { id: true } } },
             });
             if (!person) return false;
+            if (await transaction.traderOverlapAlertTrader.findFirst({ where: { personId, userId: user.id } }))
+              throw new Error('PERSON_IN_OVERLAP');
             for (const wallet of [...person.wallets].sort((left, right) =>
               left.id.localeCompare(right.id),
             ))
@@ -483,6 +485,8 @@ export function registerWatchlistCatalogRoutes(
       } catch (error) {
         if (error instanceof Error && error.message === 'PERSON_IN_COMBO')
           return sendAlertUsageConflict(reply, request.id, 'trader', personId);
+        if (error instanceof Error && error.message === 'PERSON_IN_OVERLAP')
+          return sendConflict(reply, request.id, 'This Trader is used by a Trader-only alert. Remove it from that alert first.');
         throw error;
       }
     },

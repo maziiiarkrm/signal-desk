@@ -2,6 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { renderEmail, renderTelegramMessage } from './messages.js';
 
 describe('alert delivery message templates', () => {
+  it('renders per-token overlap loss and unknown provenance with a logo and bounded Telegram text', () => {
+    const payload = { template: 'trader_overlap_event', alertName: 'My Traders', eventType: 'lost', network: 'solana', coinAddress: 'token-X', coinName: '<Token>', coinImageUrl: 'https://example.test/token.png', traders: ['Alice'], unknownTraders: ['Alice'], required: 2, acquisition: 'buy', occurredAt: '2026-11-28T12:00:00.000Z' };
+    const email = renderEmail(payload);
+    expect(email.text).toContain('no longer matches');
+    expect(email.text).toContain('Alice');
+    expect(email.text).toContain('Unknown acquisition source');
+    expect(email.html).toContain('&lt;Token&gt;');
+    expect(email.html).toContain('src="https://example.test/token.png"');
+    expect(renderTelegramMessage({ ...payload, traders: Array(100).fill('Long trader name '.repeat(8)) }).length).toBeLessThanOrEqual(4000);
+  });
   it('includes saved coin logos in HTML emails while keeping Telegram text-only', () => {
     const payload = { template: 'combo_event', comboName: 'Pump alert', eventType: 'qualified', details: { matchedCoins: [{ coinName: 'Pump', coinSymbol: 'PUMP', coinImageUrl: 'https://example.test/pump.png', network: 'solana' }] } };
     expect(renderEmail(payload).html).toContain('src="https://example.test/pump.png"');

@@ -38,6 +38,13 @@ export const overlapDefinitionSchema = z.object({
     ctx.addIssue({ code: 'custom', path: ['k'], message: 'Threshold must fit the selected Traders.' });
 });
 export type OverlapDefinition = z.infer<typeof overlapDefinitionSchema>;
+export const overlapNoticeSchema = z.object({
+  template: z.literal('trader_overlap_event'), alertId: z.string().optional(), eventId: z.string().optional(),
+  alertName: z.string(), eventType: z.enum(['matched', 'lost']), network: z.enum(['solana', 'robinhood']),
+  coinAddress: z.string(), coinName: z.string().nullable().optional(), coinImageUrl: z.string().nullable().optional(),
+  traders: z.array(z.string()), unknownTraders: z.array(z.string()), required: z.number().int().positive(),
+  acquisition: z.enum(['buy', 'transfer', 'any']), occurredAt: z.string().datetime(),
+});
 
 /** Raw integer units avoid rounding even for 256-bit EVM balances. */
 export function rebuildAcquisitionLots(events: OverlapActivity[], currentBalance: string, historyVerified = true): AcquisitionLot[] {
