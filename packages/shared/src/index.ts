@@ -1,4 +1,5 @@
 import { z } from 'zod';
+export * from './trader-overlap.js';
 export * from './pnl.js';
 
 export * from './providers.js';
