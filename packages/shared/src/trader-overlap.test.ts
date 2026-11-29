@@ -42,9 +42,15 @@ describe('distinct Trader overlap', () => {
       expect(result[1]?.traderIds).toEqual(['C']);
     }
   });
-  it('rejects invalid threshold values and duplicate members', () => {
-    const definition = { name: 'Overlap', traderIds: ['00000000-0000-4000-8000-000000000001'], mode: 'k_of_n', k: 2, acquisition: 'any' };
-    expect(overlapDefinitionSchema.safeParse(definition).success).toBe(false);
-    expect(overlapDefinitionSchema.safeParse({ ...definition, mode: 'any', k: null, traderIds: [...definition.traderIds, ...definition.traderIds] }).success).toBe(false);
+  it('requires at least two Traders and a matching threshold of at least two', () => {
+    const traderIds = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'];
+    const definition = { name: 'Overlap', traderIds, mode: 'k_of_n' as const, k: 2, acquisition: 'any' as const };
+
+    expect(overlapDefinitionSchema.safeParse(definition).success).toBe(true);
+    expect(overlapDefinitionSchema.safeParse({ ...definition, mode: 'all', k: null }).success).toBe(true);
+    expect(overlapDefinitionSchema.safeParse({ ...definition, traderIds: [traderIds[0]!] }).success).toBe(false);
+    expect(overlapDefinitionSchema.safeParse({ ...definition, mode: 'any', k: null }).success).toBe(false);
+    expect(overlapDefinitionSchema.safeParse({ ...definition, k: 1 }).success).toBe(false);
+    expect(overlapDefinitionSchema.safeParse({ ...definition, traderIds: [traderIds[0]!, traderIds[0]!] }).success).toBe(false);
   });
 });

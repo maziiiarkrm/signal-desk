@@ -27,14 +27,14 @@ export interface WalletScanInput {
   cursor: Record<string, unknown>; knownTokens: string[];
 }
 export const overlapDefinitionSchema = z.object({
-  name: z.string().trim().min(1).max(64), traderIds: z.array(z.string().uuid()).min(1).max(100),
-  mode: z.enum(['any', 'all', 'k_of_n']), k: z.number().int().positive().nullable().default(null),
+  name: z.string().trim().min(1).max(64), traderIds: z.array(z.string().uuid()).min(2).max(100),
+  mode: z.enum(['all', 'k_of_n']), k: z.number().int().positive().nullable().default(null),
   acquisition: z.enum(['buy', 'transfer', 'any']),
   emailEnabled: z.boolean().default(false), telegramEnabled: z.boolean().default(false),
 }).strict().superRefine((value, ctx) => {
   if (new Set(value.traderIds).size !== value.traderIds.length)
     ctx.addIssue({ code: 'custom', path: ['traderIds'], message: 'Select each Trader once.' });
-  if (value.mode === 'k_of_n' ? !value.k || value.k > value.traderIds.length : value.k !== null)
+  if (value.mode === 'k_of_n' ? !value.k || value.k < 2 || value.k > value.traderIds.length : value.k !== null)
     ctx.addIssue({ code: 'custom', path: ['k'], message: 'Threshold must fit the selected Traders.' });
 });
 export type OverlapDefinition = z.infer<typeof overlapDefinitionSchema>;

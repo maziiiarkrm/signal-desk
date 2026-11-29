@@ -1375,6 +1375,7 @@ footer {
 .watchlist-find-trader { flex: 0 0 auto; text-align: center; white-space: nowrap; }
 .watchlist-error-action { margin-left: 12px; display: inline-flex; }
 .saved-alert-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
+.trader-alert-filters { grid-template-columns: minmax(0, 1fr); }
 .saved-alert-filters > label { display: grid; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; }
 .ui-dropdown { position: relative; display: block; min-width: 0; }
 .ui-dropdown.is-open { z-index: 20; }
@@ -1780,13 +1781,21 @@ footer {
   .saved-alert-delete-confirm { flex-wrap: wrap; }
   .saved-alert-delete-confirm .watchlist-item-actions { flex: 1 0 100%; justify-content: flex-end; }
 }
-.combo-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.combo-card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .combo-expand-toggle { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; flex: 1; min-width: 0; min-height: 40px; padding: 0; border: 0; background: transparent; color: var(--text); text-align: left; font: inherit; cursor: pointer; }
 .combo-expand-toggle > svg { flex: 0 0 auto; color: var(--muted); transition: transform .18s ease; }
 .combo-expand-toggle > svg.is-expanded { transform: rotate(180deg); }
 .combo-expand-toggle:focus-visible { outline: 2px solid var(--lime); outline-offset: 5px; border-radius: 8px; }
 .combo-expand-name { color: var(--text); font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
 .combo-collapsed-warning { display: inline-flex; align-items: center; gap: 5px; color: var(--amber); font-size: 11px; }
+.combo-collapsed-targets { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 28px; min-width: 0; margin: 2px 0 0 27px; padding-top: 10px; border-top: 1px solid var(--line); }
+.combo-collapsed-target-row { display: flex; flex: 1 1 320px; align-items: center; gap: 9px; min-width: 0; }
+.combo-collapsed-target-label { flex: 0 0 52px; color: var(--muted); font-size: 9px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.combo-collapsed-target-list { display: flex; flex: 1 1 0; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.combo-collapsed-target { display: inline-flex; align-items: center; gap: 6px; max-width: 190px; min-height: 28px; padding: 3px 8px 3px 4px; border: 1px solid var(--line); border-radius: 99px; background: rgba(255, 255, 255, .025); color: var(--text-2); font-size: 10px; line-height: 1.2; }
+.combo-collapsed-target > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.combo-collapsed-target > svg { flex: 0 0 auto; color: var(--muted); }
+.combo-collapsed-overflow { padding: 4px 6px; color: var(--muted); font-size: 10px; white-space: nowrap; }
 .combo-enabled-switch { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 10px; color: var(--text-2); font-size: 12px; cursor: pointer; }
 .combo-enabled-switch input { appearance: none; width: 32px; height: 18px; margin: 0; border: 1px solid var(--line-md); border-radius: 99px; background: var(--panel-2); cursor: pointer; }
 .combo-enabled-switch input::before { content: ''; display: block; width: 12px; height: 12px; margin: 2px; border-radius: 50%; background: var(--muted); transition: transform .18s ease; }
@@ -1798,7 +1807,7 @@ footer {
 .combo-expanded-body.is-expanded { grid-template-rows: 1fr; opacity: 1; visibility: visible; transition: grid-template-rows .28s ease, opacity .2s ease, visibility 0s; }
 .combo-expanded-inner { display: grid; gap: 14px; min-height: 0; overflow: hidden; }
 .combo-card-header > div:first-child { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-.combo-threshold-summary { margin: 0; color: var(--text-2); font-size: 11px; }
+.combo-threshold-summary { margin: 0 0 0 27px; color: var(--text-2); font-size: 11px; }
 .combo-history ul { display: grid; gap: 6px; margin: 0; padding-left: 17px; color: var(--text-2); font-size: 11px; }
 .combo-history { display: grid; gap: 7px; padding-top: 9px; border-top: 1px solid var(--line); }
 .combo-history > b { font-size: 11px; }

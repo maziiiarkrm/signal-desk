@@ -7,6 +7,7 @@ import { hasValidWorkerToken } from '../security.js';
 import { ApiError } from '../errors.js';
 import { ingestWalletActivity } from '../trader-overlap/repository.js';
 import { evaluateTraderOverlapObservation } from '../trader-overlap/evaluator.js';
+import { canEnableTraderOverlapAlert } from '../trader-overlap/eligibility.js';
 import { enrichOverlapNotice } from '../trader-overlap/metadata.js';
 
 const base = '/api/v1/watchlist/trader-overlap-alerts';
@@ -51,7 +52,12 @@ export function registerTraderOverlapRoutes(app: FastifyInstance, db: PrismaClie
     const definition = parsedFlags.success ? null : overlapDefinitionSchema.parse(request.body);
     const alert = await db.$transaction(async tx => {
       await tx.$queryRaw`SELECT "id" FROM "TraderOverlapAlert" WHERE "id" = ${alertId}::uuid AND "workspaceId" = ${user.workspace.id}::uuid FOR UPDATE`;
-      if (!await tx.traderOverlapAlert.findFirst({ where: { id: alertId, workspaceId: user.workspace.id } })) throw new ApiError('NOT_FOUND', 404, 'Trader alert not found.');
+      const existing = await tx.traderOverlapAlert.findFirst({ where: { id: alertId, workspaceId: user.workspace.id },
+        select: { mode: true, k: true, _count: { select: { traders: true } } } });
+      if (!existing) throw new ApiError('NOT_FOUND', 404, 'Trader alert not found.');
+      if (parsedFlags.success && parsedFlags.data.enabled === true &&
+        !canEnableTraderOverlapAlert({ mode: existing.mode, k: existing.k, traderCount: existing._count.traders }))
+        throw new ApiError('INVALID_TRADERS', 400, 'Select at least two Traders with a shared-holding threshold before enabling this alert.');
       if (definition) {
         await ownedTraders(tx, user.id, user.workspace.id, definition);
         const { traderIds, ...settings } = definition;

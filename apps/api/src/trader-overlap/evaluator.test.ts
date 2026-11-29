@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import { Keypair } from '@solana/web3.js';
 import { evaluateTraderOverlapObservation } from './evaluator.js';
@@ -9,6 +9,27 @@ const db = new PrismaClient();
 const userId = randomUUID(), workspaceId = randomUUID();
 const wallets = [Keypair.generate().publicKey.toBase58(), Keypair.generate().publicKey.toBase58()];
 const tokens = [Keypair.generate().publicKey.toBase58(), Keypair.generate().publicKey.toBase58()];
+describe('Trader overlap evaluator minimum', () => {
+  it('does not evaluate an enabled legacy alert with fewer than two Traders', async () => {
+    const update = vi.fn();
+    const tx = {
+      traderOverlapAlert: {
+        findMany: vi.fn().mockResolvedValue([{ id: 'alert-1' }]),
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'alert-1', enabled: true, mode: 'any', k: null, acquisition: 'any',
+          name: 'Legacy alert', userId: 'user-1', workspaceId: 'workspace-1',
+          traders: [{ personId: 'trader-1', person: { wallets: [] } }], states: [],
+        }),
+        update,
+      },
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      walletActivityCursor: { findMany: vi.fn() },
+    } as never;
+
+    expect(await evaluateTraderOverlapObservation(tx)).toEqual([]);
+    expect(update).not.toHaveBeenCalled();
+  });
+});
 describe.skipIf(process.env.RUN_DB_INTEGRATION !== 'true')('Trader token transition delivery', () => {
   afterAll(async () => {
     await db.user.deleteMany({ where: { id: userId } });

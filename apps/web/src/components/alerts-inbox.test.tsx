@@ -101,6 +101,32 @@ describe('AlertsInbox', () => {
     expect(screen.getByText('Recent Token')).toBeTruthy();
     expect(screen.getByLabelText('Token history for Ada and Grace overlap')).toBeTruthy();
   });
+  it('passes an initial Trader filter into Trader alerts without a coin filter', async () => {
+    const ada = { id: 'person-1', name: 'Ada' };
+    const grace = { id: 'person-2', name: 'Grace' };
+    const base = { mode: 'all', k: null, acquisition: 'any', enabled: true, scanStatus: 'ready', emailEnabled: false, telegramEnabled: false, events: [] };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/backend/api/v1/watchlist/catalog')
+        return { ok: true, json: async () => ({ data: { ...emptyCatalog, people: [ada, grace] } }) };
+      if (url === '/backend/api/v1/watchlist/combos')
+        return { ok: true, json: async () => ({ data: [] }) };
+      if (url === '/backend/api/v1/watchlist/trader-overlap-alerts')
+        return { ok: true, json: async () => ({ data: [
+          { ...base, id: 'rule-ada', name: 'Ada alert', traders: [{ person: ada }] },
+          { ...base, id: 'rule-grace', name: 'Grace alert', traders: [{ person: grace }] },
+        ] }) };
+      return { ok: true, json: async () => ({ data: { email: { verified: true, configured: true }, telegram: { linked: true, configured: true } } }) };
+    }));
+    render(<AlertsInbox initialFilters={{ traderId: 'person-2' }} />);
+
+    await screen.findByText('No alerts use this Trader');
+    fireEvent.click(screen.getByRole('button', { name: 'Trader alerts' }));
+    expect(await screen.findByRole('button', { name: 'Edit alert Grace alert' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Edit alert Ada alert' })).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Filter alerts by Trader' }).textContent).toContain('Grace');
+    expect(screen.queryByRole('combobox', { name: 'Filter alerts by coin' })).toBeNull();
+  });
 
   it('opens the Trader-only alert builder separately from Coin alerts', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: URL | RequestInfo) => savedAlertsBootstrap(String(input)) ?? { ok: true, json: async () => ({ data: [] }) }));

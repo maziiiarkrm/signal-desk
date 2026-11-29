@@ -306,7 +306,7 @@ export function ComboWatchlists({ initialFilters, onFiltersChange }: {
   const [holderSearch, setHolderSearch] = useState('');
   const [coinSearch, setCoinSearch] = useState('');
   const [coinNetwork, setCoinNetwork] = useState<'all' | Network>('all');
-  const [holderMode, setHolderMode] = useState<ThresholdMode>('any');
+  const [holderMode, setHolderMode] = useState<ThresholdMode>('all');
   const [holderK, setHolderK] = useState('1');
   const [coinMode, setCoinMode] = useState<ThresholdMode>('any');
   const [coinK, setCoinK] = useState('1');
@@ -395,7 +395,7 @@ export function ComboWatchlists({ initialFilters, onFiltersChange }: {
     setHolderSearch('');
     setCoinSearch('');
     setCoinNetwork('all');
-    setHolderMode('any');
+    setHolderMode('all');
     setHolderK('1');
     setCoinMode('any');
     setCoinK('1');
@@ -990,6 +990,14 @@ export function ComboWatchlists({ initialFilters, onFiltersChange }: {
           const hasSelectedDelivery = emailEnabled || telegramEnabled;
           const hasActiveDelivery = (emailEnabled && emailAvailable) || (telegramEnabled && telegramAvailable);
           const expanded = expandedAlerts.has(combo.id);
+          const holderCount = combo.people.length + combo.wallets.length;
+          const requiredHolders = thresholdCount(combo.holderThresholdMode, combo.holderThresholdK, holderCount);
+          const requiredCoins = thresholdCount(combo.coinThresholdMode, combo.coinThresholdK, combo.coins.length);
+          const collapsedHolders = [
+            ...combo.people.map(({ person }) => ({ id: person.id, type: 'trader' as const, person })),
+            ...combo.wallets.map(({ wallet }) => ({ id: wallet.id, type: 'wallet' as const, wallet })),
+          ].slice(0, 3);
+          const collapsedCoins = combo.coins.slice(0, 3);
           return (
             <article className="combo-card panel" key={combo.id}>
               <header className="combo-card-header">
@@ -1057,6 +1065,32 @@ export function ComboWatchlists({ initialFilters, onFiltersChange }: {
                   <button className="text-button" type="button" disabled={busy} onClick={() => { setConfirmDeleteId(null); setDeleteError(''); }}>Cancel</button>
                 </div>
               </div>}
+              {!expanded && (holderCount > 0 || combo.coins.length > 0) && <>
+                <div className="combo-collapsed-targets">
+                {holderCount > 0 && <div className="combo-collapsed-target-row" role="group" aria-label={`Selected holders for ${combo.name}`}>
+                  <span className="combo-collapsed-target-label">Holders</span>
+                  <div className="combo-collapsed-target-list">
+                    {collapsedHolders.map((holder) => <span className="combo-collapsed-target" key={`${holder.type}-${holder.id}`} title={holder.type === 'trader' ? holder.person.name : holder.wallet.address}>
+                      {holder.type === 'trader'
+                        ? <><TraderAvatar name={holder.person.name} avatarUrl={holder.person.avatarUrl} size={20} /><span>{holder.person.name}</span></>
+                        : <><Wallet size={14} aria-hidden="true" /><span>{holder.wallet.label || `${holder.wallet.address.slice(0, 6)}…${holder.wallet.address.slice(-4)}`}</span></>}
+                    </span>)}
+                    {holderCount > collapsedHolders.length && <span className="combo-collapsed-overflow">+{holderCount - collapsedHolders.length}</span>}
+                  </div>
+                </div>}
+                {combo.coins.length > 0 && <div className="combo-collapsed-target-row" role="group" aria-label={`Selected coins for ${combo.name}`}>
+                  <span className="combo-collapsed-target-label">Coins</span>
+                  <div className="combo-collapsed-target-list">
+                    {collapsedCoins.map(({ coin }) => <span className="combo-collapsed-target" key={coin.id} title={displayCoinLabel(coin)}>
+                      <CoinIcon name={displayCoinLabel(coin)} imageUrl={coin.metadataImageUrl} size={20} />
+                      <span>{displayCoinLabel(coin)}</span>
+                    </span>)}
+                    {combo.coins.length > collapsedCoins.length && <span className="combo-collapsed-overflow">+{combo.coins.length - collapsedCoins.length}</span>}
+                  </div>
+                </div>}
+                </div>
+                <p className="combo-threshold-summary">Criteria: {requiredHolders} of {holderCount} selected holders must share each coin · {requiredCoins} of {combo.coins.length} selected coins must qualify</p>
+              </>}
               <div
                 className={`combo-expanded-body${expanded ? ' is-expanded' : ''}`}
                 id={`saved-alert-${combo.id}`}

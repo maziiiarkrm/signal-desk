@@ -10,7 +10,7 @@ export async function evaluateTraderOverlapObservation(tx: Prisma.TransactionCli
   for (const { id } of candidates) {
     await tx.$queryRaw`SELECT "id" FROM "TraderOverlapAlert" WHERE "id" = ${id}::uuid FOR UPDATE`;
     const rule = await tx.traderOverlapAlert.findUnique({ where: { id }, include: { traders: { include: { person: { include: { wallets: true } } } }, states: true } });
-    if (!rule?.enabled || !rule.traders.length) continue;
+    if (!rule?.enabled || rule.traders.length < 2) continue;
     const wallets = rule.traders.flatMap(t => t.person.wallets.map(w => ({ ...w, traderId: t.personId })));
     const indexes = wallets.length ? await tx.walletActivityCursor.findMany({ where: { OR: wallets.map(w => ({ network: w.network, walletAddress: w.normalizedAddress })) }, include: { holdings: true } }) : [];
     const byWallet = new Map(indexes.map(i => [`${i.network}:${i.walletAddress}`, i]));

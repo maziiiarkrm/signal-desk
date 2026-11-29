@@ -20,7 +20,7 @@ beforeAll(() => {
   document.head.appendChild(stylesheet);
 });
 afterAll(() => { stylesheet.remove(); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/alerts'); });
 describe('Trader overlap alert builder', () => {
   it('renders saved Trader rules as bordered, padded, rounded cards', async () => {
     const alert = { id: 'rule-1', name: 'Alpha overlap', mode: 'all', k: null, acquisition: 'any', enabled: true, scanStatus: 'ready', emailEnabled: false, telegramEnabled: false, traders: [{ person: { id: 'a', name: 'Trader A' } }], events: [] };
@@ -68,6 +68,58 @@ describe('Trader overlap alert builder', () => {
     expect(formStyles.display).toBe('grid');
     expect(formStyles.gridTemplateColumns).not.toBe('none');
   });
+  it('filters saved Trader alerts by included Trader and clears the filter', async () => {
+    const onFiltersChange = vi.fn();
+    const rule = (id: string, name: string, traderIds: string[]) => ({
+      ...savedRule, id, name,
+      traders: traderIds.map(personId => ({ person: catalog.data.people.find(person => person.id === personId)! })),
+    });
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/watchlist/catalog')) return response(catalog);
+      if (url.endsWith('/delivery/preferences')) return readyDelivery();
+      if (url.endsWith('/trader-overlap-alerts')) return response({ data: [
+        rule('alert-a', 'Trader A only', ['a']),
+        rule('alert-b', 'Trader B only', ['b']),
+        rule('alert-ab', 'Trader A and B', ['a', 'b']),
+      ] });
+      return response({ data: {} });
+    }));
+    render(<TraderOverlapAlerts onFiltersChange={onFiltersChange} />);
+
+    expect(await screen.findByRole('button', { name: 'Edit alert Trader A only' })).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: 'Filter alerts by Trader' }).textContent).toContain('All Traders');
+    expect(screen.queryByRole('combobox', { name: 'Filter alerts by coin' })).toBeNull();
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter alerts by Trader' }));
+    fireEvent.click(screen.getByRole('option', { name: /Trader B/ }));
+
+    expect(screen.queryByRole('heading', { name: 'Trader A only' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Trader B only' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Trader A and B' })).toBeTruthy();
+    expect(screen.getByText('2 of 3 saved alerts shown')).toBeTruthy();
+    expect(new URL(window.location.href).searchParams.get('traderId')).toBe('b');
+    expect(onFiltersChange).toHaveBeenLastCalledWith({ traderId: 'b' });
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Filter alerts by Trader' }));
+    fireEvent.click(screen.getByRole('option', { name: /Trader C/ }));
+    expect(await screen.findByText('No alerts use this Trader')).toBeTruthy();
+    expect(screen.getByText('“Trader C” isn’t included in any saved alert.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all alerts' }));
+    expect(screen.getByText('3 of 3 saved alerts shown')).toBeTruthy();
+    expect(new URL(window.location.href).searchParams.has('traderId')).toBe(false);
+    expect(onFiltersChange).toHaveBeenLastCalledWith({ traderId: undefined });
+  });
+  it('defaults new Trader alerts to All selected Traders, including after cancel', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/watchlist/catalog') ? response(catalog) : response({ data: [] })));
+    render(<TraderOverlapAlerts />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create your first Trader alert' }));
+    expect(screen.getByRole('combobox', { name: 'Holder threshold' }).textContent).toContain('All selected Traders');
+    expect(screen.queryByRole('spinbutton', { name: 'Required matching Traders' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create your first Trader alert' }));
+    expect(screen.getByRole('combobox', { name: 'Holder threshold' }).textContent).toContain('All selected Traders');
+  });
   it('shows Combo-style card actions and keeps Trader deletion behind confirmation', async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     let currentRule = { ...savedRule };
@@ -112,6 +164,41 @@ describe('Trader overlap alert builder', () => {
     expect(await screen.findByText('No Trader alerts yet')).toBeTruthy();
     expect(calls.some(call => call.init?.method === 'DELETE' && call.url.endsWith('/alert-1'))).toBe(true);
   });
+  it('lets users enable Email and Telegram from a saved Trader alert card', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    let currentRule = { ...savedRule, emailEnabled: false, telegramEnabled: false };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input); calls.push({ url, init });
+      if (url.endsWith('/watchlist/catalog')) return response(catalog);
+      if (url.endsWith('/delivery/preferences')) return readyDelivery();
+      if (url.endsWith('/auth/csrf')) return response({ data: { csrfToken: 'csrf-delivery' } });
+      if (url.endsWith('/alert-1') && init?.method === 'PATCH') {
+        currentRule = { ...currentRule, ...JSON.parse(String(init.body)) };
+        return response({ data: currentRule });
+      }
+      if (url.endsWith('/trader-overlap-alerts')) return response({ data: [currentRule] });
+      return response({ error: { message: 'Unexpected request' } }, 404);
+    }));
+
+    render(<TraderOverlapAlerts />);
+    const notifications = await screen.findByRole('region', { name: 'Notification channels for Alpha overlap' });
+    const email = within(notifications).getByRole('checkbox', { name: 'Email alerts for Alpha overlap' }) as HTMLInputElement;
+    const telegram = within(notifications).getByRole('checkbox', { name: 'Telegram alerts for Alpha overlap' }) as HTMLInputElement;
+    expect(email.checked).toBe(false);
+    expect(telegram.checked).toBe(false);
+
+    fireEvent.click(email);
+    await waitFor(() => expect(calls.some(call => call.init?.method === 'PATCH' && JSON.parse(String(call.init.body)).emailEnabled === true)).toBe(true));
+    expect(email.checked).toBe(true);
+    const emailPatch = calls.find(call => call.init?.method === 'PATCH' && JSON.parse(String(call.init.body)).emailEnabled === true);
+    expect(JSON.parse(String(emailPatch?.init?.body))).toEqual({ emailEnabled: true });
+    expect(emailPatch?.init?.headers).toMatchObject({ 'x-csrf-token': 'csrf-delivery' });
+
+    fireEvent.click(telegram);
+    await waitFor(() => expect(calls.some(call => call.init?.method === 'PATCH' && JSON.parse(String(call.init.body)).telegramEnabled === true)).toBe(true));
+    expect(telegram.checked).toBe(true);
+    expect(await screen.findByText('Active: Email · Telegram')).toBeTruthy();
+  });
   it('prefills and PATCHes the full Trader alert definition when editing', async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     let currentRule = { ...savedRule, telegramEnabled: true };
@@ -154,6 +241,22 @@ describe('Trader overlap alert builder', () => {
     expect(await screen.findByText('Trader alert updated.')).toBeTruthy();
     expect(screen.queryByRole('textbox', { name: 'Alert name' })).toBeNull();
   });
+  it('edits a legacy any-holder alert as a two-Trader threshold', async () => {
+    const legacyRule = { ...savedRule, mode: 'any' as const, k: null };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/watchlist/catalog')) return response(catalog);
+      if (url.endsWith('/delivery/preferences')) return readyDelivery();
+      if (url.endsWith('/trader-overlap-alerts')) return response({ data: [legacyRule] });
+      return response({ data: {} });
+    }));
+
+    render(<TraderOverlapAlerts />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit alert Alpha overlap' }));
+
+    expect(screen.getByRole('combobox', { name: 'Holder threshold' }).textContent).toContain('At least K selected Traders');
+    expect((screen.getByRole('spinbutton', { name: 'Required matching Traders' }) as HTMLInputElement).value).toBe('2');
+  });
   it('cancels Trader alert editing without sending a PATCH', async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -172,7 +275,7 @@ describe('Trader overlap alert builder', () => {
     expect(screen.getByRole('button', { name: 'Create Trader alert' })).toBeTruthy();
     expect(calls.some(call => call.init?.method === 'PATCH')).toBe(false);
   });
-  it('creates a trader-only 2-of-3 rule with the custom threshold labels, acquisition filter, and CSRF', async () => {
+  it('creates a trader-only 2-of-3 rule without a one-Trader threshold', async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input); calls.push({ url, init });
@@ -190,9 +293,11 @@ describe('Trader overlap alert builder', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /^Trader B/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /^Trader C/ }));
     fireEvent.click(screen.getByRole('combobox', { name: 'Holder threshold' }));
-    expect(screen.getByRole('option', { name: 'Any selected Trader' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: 'Any selected Trader' })).toBeNull();
     expect(screen.getByRole('option', { name: 'All selected Traders' })).toBeTruthy();
     fireEvent.click(screen.getByRole('option', { name: 'At least K selected Traders' }));
+    expect((screen.getByRole('spinbutton', { name: 'Required matching Traders' }) as HTMLInputElement).min).toBe('2');
+    expect((screen.getByRole('spinbutton', { name: 'Required matching Traders' }) as HTMLInputElement).max).toBe('3');
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Required matching Traders' }), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('combobox', { name: 'Acquisition filter' }));
     expect(screen.getByRole('option', { name: 'Buy only' })).toBeTruthy();
@@ -206,6 +311,21 @@ describe('Trader overlap alert builder', () => {
     expect(sent).toMatchObject({ name: 'Alpha overlap', traderIds: ['a', 'b', 'c'], mode: 'k_of_n', k: 2, acquisition: 'transfer', emailEnabled: true });
     expect(calls.find(call => call.init?.method === 'POST' && call.url.includes('trader-overlap-alerts'))?.init?.headers).toMatchObject({ 'x-csrf-token': 'csrf' });
     expect(screen.queryByText('SOL')).toBeNull();
+  });
+  it('prevents saving an alert with only one selected Trader', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input); calls.push(url);
+      return url.endsWith('/watchlist/catalog') ? response(catalog) : response({ data: [] });
+    }));
+    render(<TraderOverlapAlerts />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create your first Trader alert' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Alert name' }), { target: { value: 'Single holder' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Trader A/ }));
+
+    expect(screen.getByText('Select at least two Traders to create a shared-token alert.')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Save alert' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(calls.some(url => url.endsWith('/auth/csrf'))).toBe(false);
   });
   it('searches saved Trader rows without losing selections or showing standalone wallets', async () => {
     const traderCatalog = { data: {
@@ -255,6 +375,21 @@ describe('Trader overlap alert builder', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Create your first Trader alert' }));
     expect(screen.getByText('Save Traders in Watchlist before creating this alert.')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Save alert' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it('keeps a disabled legacy single-Trader alert editable but prevents re-enabling it', async () => {
+    const legacyRule = {
+      ...savedRule, mode: 'any' as const, k: null, enabled: false,
+      traders: [{ person: catalog.data.people[0] }],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/watchlist/catalog') ? response(catalog) : response({ data: [legacyRule] })));
+    render(<TraderOverlapAlerts />);
+
+    const editButton = await screen.findByRole('button', { name: 'Edit alert Alpha overlap' });
+    const card = editButton.closest('article') as HTMLElement;
+    expect((within(card).getByRole('switch', { name: 'Enable alert Alpha overlap' }) as HTMLInputElement).disabled).toBe(true);
+    expect(within(card).getByText(/Needs a 2\+ Trader threshold/)).toBeTruthy();
+    expect(within(card).getByText('Edit this alert to use a threshold that requires at least two Traders before enabling it.')).toBeTruthy();
+    expect((editButton as HTMLButtonElement).disabled).toBe(false);
   });
   it.each([
     {

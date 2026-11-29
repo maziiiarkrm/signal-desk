@@ -33,7 +33,10 @@ export function AlertsInbox({ initialFilters }: { initialFilters?: AlertFilters 
       </div>
       {view === 'coins'
         ? <ComboWatchlists initialFilters={filters} onFiltersChange={setFilters} />
-        : <TraderOverlapAlerts />}
+        : <TraderOverlapAlerts
+            initialFilters={{ traderId: filters.traderId }}
+            onFiltersChange={({ traderId }) => setFilters(current => ({ ...current, traderId }))}
+          />}
     </div>
   );
 }

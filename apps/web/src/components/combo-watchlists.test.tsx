@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   cleanup,
   fireEvent,
@@ -8,7 +11,7 @@ import {
   waitFor,
 } from '@testing-library/react';
 import React from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ComboWatchlists } from './combo-watchlists.js';
 
 const catalog = {
@@ -43,6 +46,14 @@ function jsonResponse(payload: unknown, status = 200) {
     headers: { 'content-type': 'application/json' },
   });
 }
+
+const stylesheet = document.createElement('style');
+beforeAll(() => {
+  stylesheet.textContent = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../app/globals.css'), 'utf8');
+  document.head.appendChild(stylesheet);
+});
+
+afterAll(() => stylesheet.remove());
 
 afterEach(() => {
   cleanup();
@@ -135,6 +146,46 @@ describe('ComboWatchlists', () => {
     expect(screen.getByRole('button', { name: 'Expand alert Coin one other alert' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Expand alert Coin one Ada alert' })).toBeNull();
   });
+  it('shows resolved holder and coin criteria on collapsed alerts', async () => {
+    const person = (id: string, name: string) => ({ id, name, avatarUrl: null, wallets: [] });
+    const wallet = { id: 'wallet-criteria', label: 'Standalone wallet', address: 'So11111111111111111111111111111111111111112', network: 'solana' };
+    const coin = (id: string) => ({ id, network: 'solana', address: `Token-${id}`, normalizedAddress: `Token-${id}`, alias: id, metadataName: null, metadataSymbol: null, metadataImageUrl: null });
+    const base = {
+      emailEnabled: false, telegramEnabled: false, isActive: false, evaluationStatus: 'determinate', freshness: 'fresh',
+      matchedCoinCount: 0, matchCounts: null, lastFreshObservationAt: null, events: [],
+    };
+    const alerts = [
+      {
+        ...base, id: 'any-alert', name: 'Any alert', holderThresholdMode: 'any', holderThresholdK: null,
+        coinThresholdMode: 'any', coinThresholdK: null, people: [{ person: person('trader-any', 'Any Trader') }],
+        wallets: [{ wallet }], coins: [{ coin: coin('Any coin') }, { coin: coin('Second any coin') }],
+      },
+      {
+        ...base, id: 'all-alert', name: 'All alert', holderThresholdMode: 'all', holderThresholdK: null,
+        coinThresholdMode: 'all', coinThresholdK: null, people: [{ person: person('trader-all-1', 'All Trader 1') }, { person: person('trader-all-2', 'All Trader 2') }],
+        wallets: [], coins: [{ coin: coin('First all coin') }, { coin: coin('Second all coin') }],
+      },
+      {
+        ...base, id: 'k-alert', name: 'K alert', holderThresholdMode: 'k_of_n', holderThresholdK: 2,
+        coinThresholdMode: 'k_of_n', coinThresholdK: 2,
+        people: [1, 2, 3].map((n) => ({ person: person(`trader-k-${n}`, `K Trader ${n}`) })),
+        wallets: [{ wallet: { ...wallet, id: 'wallet-k' } }],
+        coins: [1, 2, 3].map((n) => ({ coin: coin(`K coin ${n}`) })),
+      },
+    ];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/watchlist/catalog') ? jsonResponse({ data: catalog }) : jsonResponse({ data: alerts })));
+    const { container } = render(<ComboWatchlists />);
+
+    expect(await screen.findByText('Criteria: 1 of 2 selected holders must share each coin · 1 of 2 selected coins must qualify')).toBeTruthy();
+    expect(screen.getByText('Criteria: 2 of 2 selected holders must share each coin · 2 of 2 selected coins must qualify')).toBeTruthy();
+    const kCriteria = screen.getByText('Criteria: 2 of 4 selected holders must share each coin · 2 of 3 selected coins must qualify');
+    expect(kCriteria).toBeTruthy();
+    const kCard = screen.getByRole('button', { name: 'Expand alert K alert' }).closest('article') as HTMLElement;
+    const targetPreview = kCard.querySelector('.combo-collapsed-targets') as HTMLElement;
+    expect(window.getComputedStyle(kCriteria).marginLeft).toBe(window.getComputedStyle(targetPreview).marginLeft);
+    expect((screen.getByRole('button', { name: 'Expand alert K alert' }) as HTMLButtonElement).getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('#saved-alert-k-alert')?.getAttribute('aria-hidden')).toBe('true');
+  });
   it.each(['coin', 'trader'] as const)('shows a clear no-usage card for a selected %s', async (kind) => {
     const base = { holderThresholdMode: 'any', holderThresholdK: null, coinThresholdMode: 'any', coinThresholdK: null, emailEnabled: false, telegramEnabled: false, isActive: false, evaluationStatus: 'determinate', freshness: 'fresh', matchedCoinCount: 0, matchCounts: null, lastFreshObservationAt: null, wallets: [], events: [], people: [], coins: [] };
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -184,6 +235,8 @@ describe('ComboWatchlists', () => {
       expect((within(form!).getByLabelText('Email notifications') as HTMLInputElement).disabled).toBe(false);
       expect((within(form!).getByLabelText('Telegram notifications') as HTMLInputElement).disabled).toBe(false);
     });
+    expect(within(form!).getByRole('combobox', { name: 'Holder threshold' }).textContent).toContain('All selected Traders and wallets');
+    expect(within(form!).getByRole('combobox', { name: 'Coin threshold' }).textContent).toContain('Any selected coin');
     fireEvent.change(within(form!).getByLabelText('Alert name'), {
       target: { value: 'Ada watches token' },
     });
@@ -235,6 +288,10 @@ describe('ComboWatchlists', () => {
     expect(new Headers(post?.[1]?.headers).get('x-csrf-token')).toBe(
       'csrf-combo-test',
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Create alert' }));
+    const reopenedForm = screen.getByRole('heading', { name: 'Create an alert' }).closest('form') as HTMLFormElement;
+    expect(within(reopenedForm).getByRole('combobox', { name: 'Holder threshold' }).textContent).toContain('All selected Traders and wallets');
+    expect(within(reopenedForm).getByRole('combobox', { name: 'Coin threshold' }).textContent).toContain('Any selected coin');
   });
 
   it('shows indeterminate data separately from the combo’s last known active state', async () => {
@@ -442,6 +499,59 @@ describe('ComboWatchlists', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Collapse alert First rule' }));
     expect(screen.queryByRole('region', { name: 'Rule overview for First rule' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Collapse alert Second rule' }).getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('shows a compact rule and delivery summary while a Coin alert is collapsed', async () => {
+    const secondTrader = { ...catalog.people[0], id: 'person-2', name: 'Miyamoto' };
+    const secondWallet = { ...catalog.wallets[0], id: 'wallet-2', address: 'So22222222222222222222222222222222222222222', label: 'Second wallet' };
+    const extraCoins = [2, 3, 4].map((number) => ({
+      ...catalog.coins[0], id: `coin-${number}`, address: `Token${number}`, alias: `Example token ${number}`,
+    }));
+    const combo = {
+      id: 'summary-alert', name: 'Summary alert', enabled: true,
+      holderThresholdMode: 'k_of_n', holderThresholdK: 1,
+      coinThresholdMode: 'all', coinThresholdK: null,
+      emailEnabled: true, telegramEnabled: false, isActive: false,
+      evaluationStatus: 'determinate', freshness: 'fresh', matchedCoinCount: 0,
+      matchCounts: [{ coinId: 'coin-1', matchedHolders: 0, requiredHolders: 1, qualifies: false }],
+      lastFreshObservationAt: null,
+      people: [{ person: catalog.people[0] }, { person: secondTrader }],
+      wallets: [{ wallet: catalog.wallets[0] }, { wallet: secondWallet }],
+      coins: [catalog.coins[0], ...extraCoins].map((coin) => ({ coin })), events: [],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/watchlist/catalog')) return jsonResponse({ data: catalog });
+      if (url.endsWith('/watchlist/combos')) return jsonResponse({ data: [combo] });
+      if (url.endsWith('/delivery/preferences')) return jsonResponse({ data: {
+        email: { verified: true, configured: true },
+        telegram: { linked: true, configured: true },
+      } });
+      return jsonResponse({ data: {} });
+    }));
+
+    render(<ComboWatchlists />);
+    const collapsedCard = await screen.findByRole('button', { name: 'Expand alert Summary alert' });
+    expect(collapsedCard.getAttribute('aria-expanded')).toBe('false');
+    expect(within(collapsedCard).queryByText(/qualify/)).toBeNull();
+    expect(within(collapsedCard).queryByText(/holders · .*coins/)).toBeNull();
+    const card = collapsedCard.closest('article') as HTMLElement;
+    const targetPreview = card.querySelector('.combo-collapsed-targets') as HTMLElement;
+    expect(window.getComputedStyle(targetPreview).display).toBe('flex');
+    expect(window.getComputedStyle(targetPreview).flexWrap).toBe('wrap');
+    const holders = within(card).getByRole('group', { name: 'Selected holders for Summary alert' });
+    const coins = within(card).getByRole('group', { name: 'Selected coins for Summary alert' });
+    expect(within(holders).getByText('Ada grouping')).toBeTruthy();
+    expect(within(holders).getByText('Miyamoto')).toBeTruthy();
+    expect(within(holders).getByText('Solo wallet')).toBeTruthy();
+    expect(within(holders).getByText('+1')).toBeTruthy();
+    expect(within(coins).getByText('Example token')).toBeTruthy();
+    expect(within(coins).getByText('Example token 2')).toBeTruthy();
+    expect(within(coins).getByText('Example token 3')).toBeTruthy();
+    expect(within(coins).getByText('+1')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Rule overview for Summary alert' })).toBeNull();
+    fireEvent.click(collapsedCard);
+    expect(card.querySelector('.combo-collapsed-targets')).toBeNull();
   });
 
   it('disables notification channels until the user verifies email or links Telegram', async () => {
