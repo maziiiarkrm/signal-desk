@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { TraderOverlapAlerts } from './trader-overlap-alerts.js';
 function response(payload: unknown, status = 200) { return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } }); }
 const catalog = { data: { people: [{ id: 'a', name: 'Trader A', wallets: [] }, { id: 'b', name: 'Trader B', wallets: [] }, { id: 'c', name: 'Trader C', wallets: [] }], coins: [], wallets: [] } };
@@ -31,7 +31,7 @@ describe('Trader overlap alert builder', () => {
     expect(styles.paddingTop).toBe('18px');
     expect(styles.borderRadius).toBe('18px');
   });
-  it('creates a trader-only 2-of-3 rule with an acquisition filter and CSRF', async () => {
+  it('creates a trader-only 2-of-3 rule with the custom threshold labels, acquisition filter, and CSRF', async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input); calls.push({ url, init });
@@ -44,11 +44,14 @@ describe('Trader overlap alert builder', () => {
     render(<TraderOverlapAlerts />);
     fireEvent.click(await screen.findByRole('button', { name: 'Create your first Trader alert' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Alert name' }), { target: { value: 'Alpha overlap' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Trader A' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Trader B' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Trader C' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Holder threshold' }), { target: { value: 'k_of_n' } });
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'K of selected Traders' }), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Trader A/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Trader B/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Trader C/ }));
+    fireEvent.click(screen.getByRole('combobox', { name: 'Holder threshold' }));
+    expect(screen.getByRole('option', { name: 'Any selected Trader' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'All selected Traders' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: 'At least K selected Traders' }));
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Required matching Traders' }), { target: { value: '2' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Acquisition filter' }), { target: { value: 'transfer' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Email' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save alert' }));
@@ -57,6 +60,55 @@ describe('Trader overlap alert builder', () => {
     expect(sent).toMatchObject({ name: 'Alpha overlap', traderIds: ['a', 'b', 'c'], mode: 'k_of_n', k: 2, acquisition: 'transfer', emailEnabled: true });
     expect(calls.find(call => call.init?.method === 'POST' && call.url.includes('trader-overlap-alerts'))?.init?.headers).toMatchObject({ 'x-csrf-token': 'csrf' });
     expect(screen.queryByText('SOL')).toBeNull();
+  });
+  it('searches saved Trader rows without losing selections or showing standalone wallets', async () => {
+    const traderCatalog = { data: {
+      people: [
+        { id: 'a', name: 'Alpha Trader', avatarUrl: 'https://example.test/alpha.png', wallets: [{ network: 'solana' as const }] },
+        { id: 'b', name: 'Beta Trader', wallets: [{ network: 'solana' as const }, { network: 'robinhood' as const }] },
+        { id: 'c', name: 'Gamma Trader', wallets: [] },
+      ],
+      coins: [],
+      wallets: [{ id: 'wallet-1', label: 'Standalone wallet', address: 'wallet-address', network: 'solana' }],
+    } };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/watchlist/catalog') ? response(traderCatalog) : response({ data: [] })));
+    render(<TraderOverlapAlerts />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create your first Trader alert' }));
+
+    const traderPicker = screen.getByRole('group', { name: 'Select Traders' });
+    const rows = within(traderPicker).getAllByRole('checkbox');
+    expect(rows).toHaveLength(3);
+    const alphaCheckbox = screen.getByRole('checkbox', { name: /^Alpha Trader/ });
+    const alphaRow = alphaCheckbox.closest('label');
+    expect(alphaRow?.querySelector('.trader-avatar img')?.getAttribute('src')).toBe('https://example.test/alpha.png');
+    expect(within(alphaRow as HTMLElement).getByText((_, element) => element?.tagName === 'SMALL' && element.textContent?.replace(/\s+/g, ' ').trim() === 'Trader · 1 wallet(s)')).toBeTruthy();
+    const betaCheckbox = screen.getByRole('checkbox', { name: /^Beta Trader/ });
+    expect(within(betaCheckbox.closest('label') as HTMLElement).getByText((_, element) => element?.tagName === 'SMALL' && element.textContent?.replace(/\s+/g, ' ').trim() === 'Trader · 2 wallet(s)')).toBeTruthy();
+    expect(screen.queryByLabelText('Standalone wallet')).toBeNull();
+    expect(screen.queryByText(/standalone wallet/i)).toBeNull();
+
+    fireEvent.click(alphaCheckbox);
+    const search = screen.getByRole('searchbox', { name: 'Search Traders by name' });
+    fireEvent.change(search, { target: { value: 'beta' } });
+    const filteredBetaCheckbox = screen.getByRole('checkbox', { name: /^Beta Trader/ });
+    expect(filteredBetaCheckbox).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: /^Alpha Trader/ })).toBeNull();
+    fireEvent.click(filteredBetaCheckbox);
+    fireEvent.change(search, { target: { value: '' } });
+    expect((screen.getByRole('checkbox', { name: /^Alpha Trader/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('checkbox', { name: /^Beta Trader/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('checkbox', { name: /^Gamma Trader/ }) as HTMLInputElement).checked).toBe(false);
+
+    fireEvent.change(search, { target: { value: 'no matching trader' } });
+    expect(screen.getByText('No Traders match this search.')).toBeTruthy();
+    expect(within(traderPicker).queryAllByRole('checkbox')).toHaveLength(0);
+  });
+  it('shows Watchlist guidance and disables submit when the saved Trader catalog is empty', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/watchlist/catalog') ? response({ data: { people: [], coins: [], wallets: [] } }) : response({ data: [] })));
+    render(<TraderOverlapAlerts />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create your first Trader alert' }));
+    expect(screen.getByText('Save Traders in Watchlist before creating this alert.')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Save alert' }) as HTMLButtonElement).disabled).toBe(true);
   });
   it('renders per-token match/loss events, unknown source, scanning state, and metadata fallback', async () => {
     const alert = { id: 'rule-1', name: 'Alpha', mode: 'k_of_n', k: 2, acquisition: 'buy', enabled: true, scanStatus: 'scanning', emailEnabled: false, telegramEnabled: false,

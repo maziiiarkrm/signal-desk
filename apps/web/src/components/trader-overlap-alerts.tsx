@@ -1,9 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Bell, LoaderCircle, Plus, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
+import { Bell, LoaderCircle, Plus, RefreshCw, Search, Trash2, TriangleAlert } from 'lucide-react';
 import { CoinIcon } from './coin-icon';
 import { TraderAvatar } from './trader-avatar';
+import { UiDropdown } from './ui-dropdown';
 
 type Person = { id: string; name: string; avatarUrl?: string | null; wallets?: Array<{ network: 'solana' | 'robinhood' }> };
 type Event = { id: string; type: 'matched' | 'lost'; createdAt: string; payload: Record<string, unknown> };
@@ -24,10 +25,11 @@ export function TraderOverlapAlerts() {
   const [people, setPeople] = useState<Person[]>([]), [rules, setRules] = useState<Rule[]>([]);
   const [status, setStatus] = useState<LoadState>('loading'), [error, setError] = useState('');
   const [creating, setCreating] = useState(false), [busy, setBusy] = useState(false), [notice, setNotice] = useState('');
-  const [name, setName] = useState(''), [selected, setSelected] = useState<string[]>([]);
+  const [name, setName] = useState(''), [selected, setSelected] = useState<string[]>([]), [traderSearch, setTraderSearch] = useState('');
   const [mode, setMode] = useState<'any' | 'all' | 'k_of_n'>('any'), [k, setK] = useState('1');
   const [acquisition, setAcquisition] = useState<'buy' | 'transfer' | 'any'>('any');
   const [emailEnabled, setEmailEnabled] = useState(false), [telegramEnabled, setTelegramEnabled] = useState(false);
+  const visiblePeople = people.filter(person => person.name.toLowerCase().includes(traderSearch.trim().toLowerCase()));
   const load = useCallback(async (showLoading = true) => {
     if (showLoading) setStatus('loading');
     try {
@@ -85,9 +87,25 @@ export function TraderOverlapAlerts() {
     {notice && <p role="status" className="catalog-notice">{notice}</p>}{error && <p role="alert" className="error-message">{error}</p>}
     {creating && <form className="catalog-form trader-alert-form" onSubmit={create}>
       <label>Alert name<input aria-label="Alert name" value={name} onChange={e => setName(e.target.value)} maxLength={64} required /></label>
-      <fieldset><legend>Select Traders</legend>{people.length ? people.map(person => <label className="trader-alert-choice" key={person.id}><input type="checkbox" checked={selected.includes(person.id)} onChange={e => setSelected(current => e.target.checked ? [...current, person.id] : current.filter(id => id !== person.id))}/><TraderAvatar name={person.name} avatarUrl={person.avatarUrl} size={24}/><span>{person.name}</span></label>) : <p>Save Traders in Watchlist before creating this alert.</p>}</fieldset>
-      <label>Holder threshold<select aria-label="Holder threshold" value={mode} onChange={e => setMode(e.target.value as typeof mode)}><option value="any">At least one</option><option value="all">All selected Traders</option><option value="k_of_n">At least K</option></select></label>
-      {mode === 'k_of_n' && <label>K of selected Traders<input aria-label="K of selected Traders" type="number" min="1" max={selected.length || 1} value={k} onChange={e => setK(e.target.value)} /></label>}
+      <fieldset className="combo-selector trader-alert-trader-selector"><legend>Select Traders</legend>{people.length ? <>
+        <label className="combo-selector-search"><Search size={14} aria-hidden="true"/><input type="search" aria-label="Search Traders by name" placeholder="Search Traders…" value={traderSearch} onChange={event => setTraderSearch(event.target.value)}/></label>
+        <div className="combo-options-list" aria-label="Saved Traders">{visiblePeople.map(person => <label key={person.id} className="combo-option">
+          <input type="checkbox" checked={selected.includes(person.id)} onChange={event => setSelected(current => event.target.checked ? [...current, person.id] : current.filter(id => id !== person.id))}/>
+          <TraderAvatar name={person.name} avatarUrl={person.avatarUrl} size={28}/>
+          <span><b>{person.name}</b><small>Trader · {person.wallets?.length ?? 0} wallet(s)</small></span>
+        </label>)}{visiblePeople.length === 0 && <span className="catalog-empty">No Traders match this search.</span>}</div>
+      </> : <p>Save Traders in Watchlist before creating this alert.</p>}</fieldset>
+      <label>Holder threshold<UiDropdown
+        ariaLabel="Holder threshold"
+        value={mode}
+        onChange={value => setMode(value as typeof mode)}
+        options={[
+          { value: 'any', label: 'Any selected Trader' },
+          { value: 'all', label: 'All selected Traders' },
+          { value: 'k_of_n', label: 'At least K selected Traders' },
+        ]}
+      /></label>
+      {mode === 'k_of_n' && <label>Required matching Traders<input aria-label="Required matching Traders" type="number" min="1" max={selected.length || 1} value={k} onChange={e => setK(e.target.value)} /></label>}
       <label>Acquisition filter<select aria-label="Acquisition filter" value={acquisition} onChange={e => setAcquisition(e.target.value as typeof acquisition)}><option value="buy">Buy only</option><option value="transfer">Transfer only</option><option value="any">Any of these (buy or transfer)</option></select></label>
       <fieldset><legend>Notification channels</legend><label><input type="checkbox" checked={emailEnabled} onChange={e => setEmailEnabled(e.target.checked)}/> Email</label><label><input type="checkbox" checked={telegramEnabled} onChange={e => setTelegramEnabled(e.target.checked)}/> Telegram</label></fieldset>
       <p className="form-note">Native SOL and ETH are excluded. The first scan checks existing holdings; incomplete source history counts as unknown.</p>
