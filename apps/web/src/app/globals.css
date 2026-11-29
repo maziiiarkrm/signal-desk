@@ -2772,6 +2772,98 @@ body { background: #101112; }
   .overview-footer { align-items: flex-start; flex-direction: column; }
 }
 
+/* Trader-only overlap alerts. Keep this layout independent of the shared inbox. */
+.trader-overlap-alerts { display: grid; align-content: start; gap: 14px; min-width: 0; color: var(--text); }
+.trader-overlap-alerts > .catalog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; min-width: 0; margin: 0 0 2px; }
+.trader-overlap-alerts > .catalog-header > div { display: grid; gap: 6px; min-width: 0; }
+.trader-overlap-alerts .eyebrow { color: var(--lime); font-size: 9px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.trader-overlap-alerts > .catalog-header h2 { margin: 0; color: var(--text); font-size: clamp(20px, 2.5vw, 25px); font-weight: 650; letter-spacing: -.035em; }
+.trader-overlap-alerts > .catalog-header p { max-width: 620px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.trader-overlap-alerts .btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-md);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .035);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: border-color .14s ease, background .14s ease, color .14s ease;
+}
+.trader-overlap-alerts .btn:hover:not(:disabled) { border-color: var(--line-md); background: rgba(255, 255, 255, .08); color: var(--text); }
+.trader-overlap-alerts .btn:disabled { cursor: wait; opacity: .55; }
+.trader-overlap-alerts .btn-primary { border-color: rgba(199, 244, 59, .35); background: var(--lime); color: var(--lime-text); }
+.trader-overlap-alerts .btn-primary:hover:not(:disabled) { border-color: var(--lime-dim); background: var(--lime-dim); color: var(--lime-text); }
+.trader-overlap-alerts .btn-secondary { background: rgba(255, 255, 255, .025); }
+.trader-overlap-alerts .btn-danger { border-color: rgba(255, 109, 118, .25); background: rgba(255, 109, 118, .07); color: var(--red); }
+.trader-overlap-alerts .btn-danger:hover:not(:disabled) { border-color: rgba(255, 109, 118, .42); background: rgba(255, 109, 118, .13); color: var(--red); }
+.trader-overlap-alerts > .catalog-notice,
+.trader-overlap-alerts > .error-message { margin: 0; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; font-size: 11px; line-height: 1.5; }
+.trader-overlap-alerts > .catalog-notice { border-color: rgba(94, 213, 197, .2); background: rgba(94, 213, 197, .045); color: var(--teal); }
+.trader-overlap-alerts > .error-message { border-color: rgba(255, 109, 118, .25); background: rgba(255, 109, 118, .06); color: var(--red); }
+.trader-overlap-alerts > [role="status"]:not(.catalog-notice):not(.scan-status) { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 11px; background: rgba(255, 255, 255, .018); color: var(--muted); font-size: 11px; }
+.trader-overlap-alerts > .btn-secondary { justify-self: start; }
+.trader-overlap-alerts > .catalog-empty-state { display: grid; justify-items: center; gap: 8px; padding: 28px 18px; border: 1px dashed var(--line-md); border-radius: 16px; background: rgba(255, 255, 255, .014); text-align: center; }
+.trader-overlap-alerts > .catalog-empty-state > svg { color: var(--lime); }
+.trader-overlap-alerts > .catalog-empty-state h3 { margin: 0; color: var(--text); font-size: 14px; }
+.trader-overlap-alerts > .catalog-empty-state p { max-width: 420px; margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.trader-overlap-alerts .trader-alert-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; min-width: 0; margin: 0; padding: 16px; border: 1px solid var(--line-md); border-radius: 14px; background: rgba(255, 255, 255, .018); }
+.trader-overlap-alerts .trader-alert-form > label { display: grid; align-content: start; gap: 6px; min-width: 0; color: var(--text-2); font-size: 10px; font-weight: 600; }
+.trader-overlap-alerts .trader-alert-form > label input,
+.trader-overlap-alerts .trader-alert-form > label select { width: 100%; min-width: 0; min-height: 38px; padding: 8px 10px; border: 1px solid var(--line-md); border-radius: 9px; background: #1b1d1f; color: var(--text); font: inherit; font-size: 11px; }
+.trader-overlap-alerts .trader-alert-form > label input:focus,
+.trader-overlap-alerts .trader-alert-form > label select:focus { border-color: rgba(199, 244, 59, .42); outline: 0; box-shadow: 0 0 0 3px rgba(199, 244, 59, .07); }
+.trader-overlap-alerts .trader-alert-form fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin: 0; padding: 11px; border: 1px solid var(--line); border-radius: 11px; background: rgba(0, 0, 0, .08); }
+.trader-overlap-alerts .trader-alert-form fieldset legend { padding: 0 5px; color: var(--lime); font-size: 10px; font-weight: 650; }
+.trader-overlap-alerts .trader-alert-form fieldset > p { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 10px; }
+.trader-overlap-alerts .trader-alert-form fieldset > label:not(.trader-alert-choice) { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text-2); font-size: 10px; cursor: pointer; }
+.trader-overlap-alerts .trader-alert-form .trader-alert-choice { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 7px; min-width: 0; min-height: 36px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 9px; background: rgba(255, 255, 255, .025); color: var(--text-2); cursor: pointer; }
+.trader-overlap-alerts .trader-alert-form .trader-alert-choice:has(input:checked) { border-color: rgba(199, 244, 59, .28); background: rgba(199, 244, 59, .06); color: var(--text); }
+.trader-overlap-alerts .trader-alert-form .trader-alert-choice > input,
+.trader-overlap-alerts .trader-alert-form fieldset > label:not(.trader-alert-choice) input { flex: 0 0 auto; width: auto; margin: 0; accent-color: var(--lime); }
+.trader-overlap-alerts .trader-alert-form .form-note { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 10px; line-height: 1.55; }
+.trader-overlap-alerts .trader-alert-form > .btn { justify-self: start; }
+.trader-overlap-alerts .trader-overlap-rule { display: grid; gap: 12px; min-width: 0; padding: 18px; border-width: 1px; border-style: solid; border-color: var(--line-md); border-radius: 18px; background: linear-gradient(145deg, rgba(255, 255, 255, .028), rgba(255, 255, 255, .012)); }
+.trader-overlap-alerts .trader-overlap-rule > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-width: 0; }
+.trader-overlap-alerts .trader-overlap-rule > header > div { display: grid; gap: 5px; min-width: 0; }
+.trader-overlap-alerts .trader-overlap-rule h3 { margin: 0; color: var(--text); font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+.trader-overlap-alerts .trader-overlap-rule > header p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.5; }
+.trader-overlap-alerts .trader-overlap-rule .status-pill { flex: 0 0 auto; padding: 4px 9px; border: 1px solid rgba(246, 189, 86, .22); border-radius: var(--r-pill); background: rgba(246, 189, 86, .08); color: var(--amber); font-size: 9px; font-weight: 650; white-space: nowrap; }
+.trader-overlap-alerts .trader-overlap-rule .status-pill.is-active { border-color: rgba(199, 244, 59, .22); background: rgba(199, 244, 59, .07); color: var(--lime); }
+.trader-overlap-alerts .trader-overlap-rule .scan-status { display: flex; align-items: center; gap: 7px; margin: 0; padding: 8px 10px; border: 1px solid rgba(135, 169, 255, .18); border-radius: 9px; background: rgba(135, 169, 255, .045); color: var(--blue); font-size: 10px; }
+.trader-overlap-alerts .trader-overlap-rule .scan-status svg { flex: 0 0 auto; }
+.trader-overlap-alerts .trader-overlap-members { display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; }
+.trader-overlap-alerts .trader-overlap-members > span { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--r-pill); background: rgba(255, 255, 255, .025); color: var(--text-2); font-size: 10px; overflow-wrap: anywhere; }
+.trader-overlap-alerts .trader-overlap-members > span > :first-child { flex: 0 0 auto; }
+.trader-overlap-alerts .trader-overlap-events { display: grid; gap: 8px; min-width: 0; padding-top: 11px; border-top: 1px solid var(--line); }
+.trader-overlap-alerts .trader-overlap-events > p { margin: 0; color: var(--muted); font-size: 10px; }
+.trader-overlap-alerts .trader-overlap-event { display: flex; align-items: flex-start; gap: 9px; min-width: 0; padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, .018); }
+.trader-overlap-alerts .trader-overlap-event > :first-child { flex: 0 0 auto; border-radius: 8px; }
+.trader-overlap-alerts .trader-overlap-event > div { display: grid; gap: 4px; min-width: 0; }
+.trader-overlap-alerts .trader-overlap-event b { color: var(--text); font-size: 11px; font-weight: 650; overflow-wrap: anywhere; }
+.trader-overlap-alerts .trader-overlap-event p { margin: 0; color: var(--text-2); font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.trader-overlap-alerts .trader-overlap-event small { display: inline-flex; align-items: flex-start; gap: 4px; color: var(--amber); font-size: 9px; line-height: 1.5; overflow-wrap: anywhere; }
+.trader-overlap-alerts .trader-overlap-event small svg { flex: 0 0 auto; margin-top: 1px; }
+.trader-overlap-alerts .trader-overlap-rule > footer { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 11px; border-top: 1px solid var(--line); }
+@media (max-width: 620px) {
+  .trader-overlap-alerts > .catalog-header { align-items: stretch; flex-direction: column; gap: 12px; }
+  .trader-overlap-alerts > .catalog-header > .btn { align-self: flex-start; }
+  .trader-overlap-alerts .trader-alert-form { grid-template-columns: minmax(0, 1fr); padding: 13px; }
+  .trader-overlap-alerts .trader-alert-form fieldset,
+  .trader-overlap-alerts .trader-alert-form .form-note { grid-column: 1; }
+  .trader-overlap-alerts .trader-alert-form > .btn { width: 100%; }
+  .trader-overlap-alerts .trader-overlap-rule { padding: 14px; }
+  .trader-overlap-alerts .trader-overlap-rule > header { flex-wrap: wrap; }
+  .trader-overlap-alerts .trader-overlap-rule > footer > .btn { flex: 1 1 auto; }
+}
+
 /* Public landing page: editorial story + product workflow illustrations. */
 html:has(.public-landing) { scroll-behavior: smooth; }
 .public-landing {

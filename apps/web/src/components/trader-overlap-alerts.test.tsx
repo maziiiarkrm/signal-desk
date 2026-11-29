@@ -1,12 +1,36 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { TraderOverlapAlerts } from './trader-overlap-alerts.js';
 function response(payload: unknown, status = 200) { return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } }); }
 const catalog = { data: { people: [{ id: 'a', name: 'Trader A', wallets: [] }, { id: 'b', name: 'Trader B', wallets: [] }, { id: 'c', name: 'Trader C', wallets: [] }], coins: [], wallets: [] } };
+const stylesheet = document.createElement('style');
+beforeAll(() => {
+  stylesheet.textContent = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../app/globals.css'), 'utf8');
+  document.head.appendChild(stylesheet);
+});
+afterAll(() => { stylesheet.remove(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe('Trader overlap alert builder', () => {
+  it('renders saved Trader rules as bordered, padded, rounded cards', async () => {
+    const alert = { id: 'rule-1', name: 'Alpha overlap', mode: 'all', k: null, acquisition: 'any', enabled: true, scanStatus: 'ready', emailEnabled: false, telegramEnabled: false, traders: [{ person: { id: 'a', name: 'Trader A' } }], events: [] };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/watchlist/catalog') ? response(catalog) : response({ data: [alert] })));
+    const { container } = render(<TraderOverlapAlerts />);
+    const rule = await waitFor(() => {
+      const element = container.querySelector('.trader-overlap-rule');
+      expect(element).not.toBeNull();
+      return element as HTMLElement;
+    });
+    const styles = window.getComputedStyle(rule);
+    expect(styles.borderTopWidth).toBe('1px');
+    expect(styles.borderTopStyle).toBe('solid');
+    expect(styles.paddingTop).toBe('18px');
+    expect(styles.borderRadius).toBe('18px');
+  });
   it('creates a trader-only 2-of-3 rule with an acquisition filter and CSRF', async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
