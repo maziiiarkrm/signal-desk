@@ -574,7 +574,7 @@ export function ComboWatchlists({ initialFilters, onFiltersChange }: {
     <section className="combo-workspace" aria-busy={busy || loading}>
       <header className="catalog-section-heading">
         <div className="combo-workspace-heading-copy">
-          <h2>Saved alerts</h2>
+          <h2>Coin alerts</h2>
           <span>Track activity across selected Traders, wallets, and coins.</span>
         </div>
         <div className="combo-header-actions">

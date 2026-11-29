@@ -54,6 +54,7 @@ describe('ComboWatchlists', () => {
   it('hides unused filters in the empty state and opens the first-alert form from its primary action', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => String(input).endsWith('/watchlist/catalog') ? jsonResponse({ data: catalog }) : jsonResponse({ data: [] })));
     render(<ComboWatchlists />);
+    expect(screen.getByRole('heading', { name: 'Coin alerts' })).toBeTruthy();
     expect(await screen.findByText('No saved alerts yet')).toBeTruthy();
     expect(screen.queryByRole('group', { name: 'Filter saved alerts' })).toBeNull();
     expect(screen.queryByText('0 of 0 saved alerts shown')).toBeNull();

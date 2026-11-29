@@ -81,7 +81,7 @@ const sections: Record<
     title: 'Alerts',
     subtitle: 'Your notifications',
     description:
-      'Review alerts generated for your account and mark them as read.',
+      'Manage your saved coin and Trader alerts.',
     placeholder: '',
   },
   watchlist: {
