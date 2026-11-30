@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { Bell, BellRing, LoaderCircle, Pencil, Plus, RefreshCw, Search, Trash2, TriangleAlert, Users } from 'lucide-react';
+import { Bell, LoaderCircle, Pencil, Plus, RefreshCw, Search, Trash2, TriangleAlert, Users } from 'lucide-react';
 import { CoinIcon } from './coin-icon';
 import { TraderAvatar } from './trader-avatar';
 import { UiDropdown } from './ui-dropdown';
